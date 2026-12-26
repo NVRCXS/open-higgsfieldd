@@ -11,13 +11,15 @@ export interface Preset {
   /** Model detail for the lead characters and for the rest. */
   lead: number;
   crowd: number;
+  /** Most enemies drawn at once. A round's total stays the same. */
+  foes: number;
 }
 
 export const PRESETS: Record<Quality, Preset> = {
-  low: { ratio: 0.9, shadow: 0, rain: 0.35, bloom: false, lead: 0.6, crowd: 0.35 },
-  medium: { ratio: 1.3, shadow: 512, rain: 0.6, bloom: false, lead: 0.75, crowd: 0.45 },
-  high: { ratio: 1.75, shadow: 1024, rain: 0.85, bloom: false, lead: 0.9, crowd: 0.55 },
-  ultra: { ratio: 2, shadow: 1024, rain: 1, bloom: true, lead: 1, crowd: 0.7 },
+  low: { ratio: 0.9, shadow: 0, rain: 0.35, bloom: false, lead: 0.6, crowd: 0.35, foes: 7 },
+  medium: { ratio: 1.3, shadow: 512, rain: 0.6, bloom: false, lead: 0.75, crowd: 0.45, foes: 9 },
+  high: { ratio: 1.75, shadow: 1024, rain: 0.85, bloom: false, lead: 0.9, crowd: 0.55, foes: 11 },
+  ultra: { ratio: 2, shadow: 1024, rain: 1, bloom: true, lead: 1, crowd: 0.7, foes: 12 },
 };
 
 export interface Settings {

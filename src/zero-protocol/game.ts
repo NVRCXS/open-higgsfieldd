@@ -20,7 +20,7 @@ import type { Context, Move, MoveName } from "./moves";
 import { angleTo, box, clamp01, cyl, damp, glowLevel, glowSprite, merge, part, radialTexture, smooth, solidMaterial } from "./parts";
 import { Rooftop } from "./rooftop";
 import type { Prop } from "./rooftop";
-import { BOSS_NAME, bossPhase, can, chooseFinisher, difficulty, HERO_NAME, LADDER, ROUNDS } from "./rounds";
+import { BOSS_NAME, bossPhase, can, chooseFinisher, difficulty, GUARDS, HERO_NAME, LADDER, ROUNDS, together } from "./rounds";
 import type { EnemyRole, FinisherKind } from "./rounds";
 import { DEFAULTS, guessQuality, loadProgress, loadSettings, PRESETS, saveProgress, saveSettings } from "./settings";
 import type { Preset } from "./settings";
@@ -58,6 +58,8 @@ interface Enemy {
   attack: Attack;
   /** Hits of the attack already thrown. */
   thrown: number;
+  /** Already credited as beaten. */
+  counted: boolean;
   phase: number;
   mark: THREE.Sprite;
   bar: THREE.Sprite;
@@ -85,7 +87,7 @@ const DODGES = {
 const LIMBS = ["foreL", "foreR", "shinL", "shinR"] as const;
 
 /** Enough bodies for the busiest round. */
-const POOL: EnemyRole[] = ["warden", "warden", "warden", "warden", "warden", "elite", "elite", "elite", "elite", "gunner", "gunner", "boss"];
+const POOL: EnemyRole[] = [...Array<EnemyRole>(8).fill("warden"), ...Array<EnemyRole>(5).fill("elite"), ...Array<EnemyRole>(3).fill("gunner"), "boss"];
 
 const COMBO_WINDOW = 3.2;
 const BULLETS = 44;
@@ -166,6 +168,10 @@ export class Game {
   private round = 1;
   private hard = difficulty(1);
   private roundGap = 0;
+  /** Still to come this round, in order. */
+  private waiting: EnemyRole[] = [];
+  private nextIn = 0;
+  private arrivals = 0;
   /** Seconds left of an entrance, during which nobody fights. */
   private entrance = 0;
   /** 0 on the menu's orbiting camera, 1 on the gameplay camera. */
@@ -311,7 +317,7 @@ export class Game {
       this.scene.add(body.root, mark, bar, laser);
       this.enemies.push({
         body, role, state: "gone", t: 0, hp: 0, maxHp: 1, vx: 0, vy: 0, vz: 0, cooldown: 0, orbit: 1, float: 0, bounced: false, lastX: 0, lastZ: 0,
-        poise: 0, open: 0, streak: 0, alert: 0, attack: ATTACKS.jab, thrown: 0, phase: 1, mark, bar, laser,
+        poise: 0, open: 0, streak: 0, alert: 0, attack: ATTACKS.jab, thrown: 0, counted: false, phase: 1, mark, bar, laser,
       });
     }
     const tracer = (color: number) => new THREE.MeshBasicMaterial({ color, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false });
@@ -515,7 +521,7 @@ export class Game {
   private reset(round: number) {
     Object.assign(this, {
       hp: 100, focus: 50, bulletTime: false, pvx: 0, pvz: 0, move: null, path: "", pvy: 0, run: 0, rush: 0, sinceDodge: 9, chainTimer: 0, buffered: null, dodge: 0, hurtLock: 0,
-      combo: 0, comboTimer: 0, best: 0, hurt: 0, slowFor: 0, hitStop: 0, cine: 0, drama: 0, roundGap: 0, entrance: 0, camYaw: Math.PI, camPitch: 0.2, target: null, locked: null,
+      combo: 0, comboTimer: 0, best: 0, hurt: 0, slowFor: 0, hitStop: 0, cine: 0, drama: 0, roundGap: 0, waiting: [], nextIn: 0, arrivals: 0, entrance: 0, camYaw: Math.PI, camPitch: 0.2, target: null, locked: null,
       exec: null, lastFinisher: null, chainFinish: 0, counterFor: 0, blocking: false, drawn: 0, sinceShot: 9, wantShot: 0, falling: false, round, arsenal: new Arsenal(), style: { gun: 0, fist: 0 },
     });
     Object.assign(this.player, { x: PLAYER_START.x, y: 0, z: PLAYER_START.z, yaw: PLAYER_START.yaw, tip: 0, spin: 0, flip: 0, roll: 0, stance: 0, aim: "none" });
@@ -539,11 +545,33 @@ export class Game {
     Object.assign(e.body, { x, y, z, tip: 0, spin: 0, flip: 0, roll: 0, stance: 1, flash: 0, aim: "none", yaw: Math.atan2(this.player.x - x, this.player.z - z) });
     Object.assign(e, {
       hp, maxHp: hp, t: 0, vx: 0, vy: 0, vz: 0, lastX: x, lastZ: z, float: 0, bounced: false, cooldown: 0.5 + Math.random() * this.hard.cooldown, orbit: Math.random() > 0.5 ? 1 : -1,
-      poise: s.poise, open: 0, streak: 0, alert: 0, thrown: 0, phase: 1, state: y > 0 ? "drop" : "move",
+      poise: s.poise, open: 0, streak: 0, alert: 0, thrown: 0, counted: false, phase: 1, state: y > 0 ? "drop" : "move",
     });
     if (y > 0) Object.assign(e, { vx: -x * 0.62, vz: -z * 0.62, vy: 3 });
     e.body.root.visible = true;
     e.body.play(y > 0 ? "drop" : null);
+  }
+
+  private room() {
+    return Math.min(together(this.round), this.preset.foes);
+  }
+
+  /** Brings the next one in, if a body is free for them. */
+  private reinforce() {
+    const { waiting } = this;
+    for (let i = 0; i < waiting.length; i++) {
+      const spare = this.enemies.filter((e) => e.role === waiting[i] && (e.state === "gone" || (e.state === "dead" && e.t > 1.2)));
+      /* The longest dead go first, so nobody vanishes as they land. */
+      const e = spare.find((o) => o.state === "gone") ?? spare.sort((a, b) => b.t - a.t)[0];
+      if (!e) continue;
+      waiting.splice(i, 1);
+      /* Golden angle: each comes from well away from the last. */
+      const a = this.arrivals++ * 2.4 + this.round * 1.3;
+      if (e.role === "boss") this.spawn(e, 0, -24, 9);
+      else this.spawn(e, Math.cos(a) * 25, Math.sin(a) * 25, 5 + (this.arrivals % 4) * 2.4);
+      return true;
+    }
+    return false;
   }
 
   private startRound(round: number) {
@@ -556,15 +584,8 @@ export class Game {
     this.roof.resetProps();
     for (const s of this.supplies) s.light.visible = true;
     for (const e of this.enemies) if (e.state === "dead") this.retire(e);
-    const free = this.enemies.filter((e) => e.state === "gone");
-    const { enemies } = LADDER[round - 1];
-    enemies.forEach((role, i) => {
-      const at = free.findIndex((e) => e.role === role);
-      const [e] = free.splice(at, 1);
-      const a = (i / enemies.length) * Math.PI * 2 + (round * 1.3) + Math.random() * 0.4;
-      if (role === "boss") this.spawn(e, 0, -24, 9);
-      else this.spawn(e, Math.cos(a) * 25, Math.sin(a) * 25, 5 + (i % 4) * 2.4);
-    });
+    this.waiting = [...LADDER[round - 1].enemies];
+    while (this.enemies.filter((e) => this.alive(e)).length < this.room() && this.reinforce());
     this.hud.roundCard(round);
     this.sound?.play("unlock");
     if (round === ROUNDS) {
@@ -676,7 +697,7 @@ export class Game {
     this.stepBullets(dt);
     this.stepProps(dt);
     this.stepWind(dt, realDt);
-    if (this.state === "play") this.stepRound(dt);
+    if (this.state === "play") this.stepRound(dt, realDt);
 
     this.stepCamera(realDt);
     const spot = tmp.set(this.player.x, 0, this.player.z);
@@ -698,7 +719,7 @@ export class Game {
 
   private stepHud() {
     const { hud } = this;
-    const left = this.enemies.filter((e) => this.alive(e)).length;
+    const left = this.enemies.filter((e) => this.alive(e)).length + this.waiting.length;
     hud.update(this.hp, this.focus, this.combo, clamp01(this.comboTimer / COMBO_WINDOW), `Round ${this.round} of ${ROUNDS}, ${left} left`, clamp01((1 - this.timeScale) * 1.3), this.hurt);
     const { weapon, magazine, reserve, reloading } = this.arsenal;
     hud.ammo(weapon.label, magazine, reserve, reloading > 0);
@@ -763,8 +784,29 @@ export class Game {
     this.storm.intensity = flicker * 3.2;
   }
 
-  private stepRound(dt: number) {
-    if (this.exec || this.enemies.some((e) => this.alive(e))) return;
+  private stepRound(dt: number, realDt: number) {
+    for (const e of this.enemies) {
+      if (e.counted || e.hp > 0 || e.state === "gone") continue;
+      /* A little back for every one you drop, to carry you through a crowd. */
+      e.counted = true;
+      this.hp = Math.min(100, this.hp + 3);
+      this.focus = Math.min(100, this.focus + 3);
+      if (e.role !== "boss") continue;
+      /* With him gone, so is their nerve. */
+      this.waiting = [];
+      for (const o of this.enemies) {
+        if (o === e || !this.alive(o)) continue;
+        o.hp = 0;
+        const d = Math.hypot(o.body.x - e.body.x, o.body.z - e.body.z) || 1;
+        this.knock(o, ((o.body.x - e.body.x) / d) * 8, 4, ((o.body.z - e.body.z) / d) * 8);
+      }
+    }
+    if (this.exec) return;
+    const standing = this.enemies.filter((e) => this.alive(e)).length;
+    /* Mostly real time: chained hits and bullet time would hold them off for ages. */
+    this.nextIn -= Math.max(dt, realDt * 0.6);
+    if (this.waiting.length && this.entrance <= 0 && standing < this.room() && this.nextIn <= 0 && this.reinforce()) this.nextIn = 0.55;
+    if (standing || this.waiting.length) return;
     this.roundGap += dt;
     if (this.roundGap < 2.4) return;
     if (this.round >= ROUNDS) return this.finish(true);
@@ -1430,6 +1472,8 @@ export class Game {
     b.y = b.tip = b.spin = b.flip = 0;
     b.play("backdraft");
     this.hud.line(PHASE_LINES[e.phase - 1], 3);
+    this.waiting.push(...GUARDS[e.phase as 2 | 3]);
+    this.nextIn = 1.4;
     this.fx.ring(tmp.set(b.x, 0.06, b.z), 9, 0xff4a5a, 0.8);
     this.sound?.play("finisher");
     this.shake = 0.6;
@@ -1456,7 +1500,7 @@ export class Game {
 
   private felled(e: Enemy) {
     if (e.role === "gunner") this.arsenal.refill(0.12);
-    if (!this.enemies.some((o) => o !== e && this.alive(o))) this.slow(0.2, 1.1);
+    if (!this.waiting.length && !this.enemies.some((o) => o !== e && this.alive(o))) this.slow(0.2, 1.1);
   }
 
   private knock(e: Enemy, vx: number, vy: number, vz: number) {

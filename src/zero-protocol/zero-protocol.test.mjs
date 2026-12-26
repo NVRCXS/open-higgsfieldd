@@ -98,7 +98,18 @@ test("no press ever yields a locked move, and every round adds something real", 
       }
     }
   }
-  assert.deepEqual(LADDER.map((r) => r.enemies.length), [2, 3, 4, 5, 6, 7, 8, 9, 10, 1]);
+  assert.deepEqual(LADDER.map((r) => r.enemies.length), [4, 6, 8, 10, 12, 14, 16, 18, 20, 1]);
+});
+
+test("elites and gunners are spread through a round, not bunched", () => {
+  for (const { enemies } of LADDER.slice(4, 9)) {
+    const half = enemies.length / 2;
+    for (const role of ["elite", "gunner"]) {
+      const early = enemies.filter((r, i) => r === role && i < half).length;
+      const all = enemies.filter((r) => r === role).length;
+      assert.ok(Math.abs(early - all / 2) <= 1, `${role} ${early} of ${all}`);
+    }
+  }
 });
 
 test("enemies only get harder", () => {

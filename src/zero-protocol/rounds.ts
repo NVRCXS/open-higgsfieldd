@@ -13,7 +13,15 @@ const W: EnemyRole = "warden";
 const G: EnemyRole = "gunner";
 const E: EnemyRole = "elite";
 
+/** Deals the roles out evenly, so elites and gunners keep turning up all
+    through a round instead of arriving in one lump. */
+function squad(wardens: number, elites: number, gunners: number): EnemyRole[] {
+  const deal = (role: EnemyRole, n: number, shift: number) => Array.from({ length: n }, (_, i) => ({ role, at: (i + shift) / n }));
+  return [...deal(W, wardens, 0.2), ...deal(E, elites, 0.6), ...deal(G, gunners, 0.5)].sort((a, b) => a.at - b.at).map((d) => d.role);
+}
+
 export interface Round {
+  /** Everyone who comes, in order of arrival. */
   enemies: EnemyRole[];
   /** What the unlock card says. Every line is backed by a rule in moves.ts, guns.ts or `can`. */
   title: string;
@@ -21,17 +29,23 @@ export interface Round {
 }
 
 export const LADDER: Round[] = [
-  { enemies: [W, W], title: "Hands and sidearm", gains: "Strike and Heavy strings, block, dodge, jump and a pistol." },
-  { enemies: [W, W, G], title: "Crossfire", gains: "Shooting keeps a combo alive. Dodge, then Strike, for Slipstream." },
-  { enemies: [W, W, W, G], title: "Counters and signature kicks", gains: "Block just before a hit lands to counter. Cyclone, Low tide, Guillotine and Static." },
-  { enemies: [W, W, W, G, G], title: "Launchers and air combat", gains: "Skyhook, Riser and Undertow throw them up. Jump and follow." },
-  { enemies: [W, W, W, E, G, G], title: "Close quarters", gains: "The Breaker shotgun, Point blank, and gun and wall finishers." },
-  { enemies: [W, W, W, W, E, G, G], title: "Wall flips and sprint attacks", gains: "Dodge into machinery to flip off it. Sprint for Redline and Comet. Dodge in mid-air." },
-  { enemies: [W, W, W, W, E, E, G, G], title: "Twin pistols", gains: "Two guns, two targets. Verdict and the crowd finisher." },
-  { enemies: [W, W, W, W, W, E, E, G, G], title: "Dead time", gains: "Bullet time lasts longer and marks three targets. Finishers can be chained." },
-  { enemies: [W, W, W, W, E, E, E, E, G, G], title: "Overdrive", gains: "Backdraft and Fault line. Long combos hit harder and recover faster." },
+  { enemies: squad(4, 0, 0), title: "Hands and sidearm", gains: "Strike and Heavy strings, block, dodge, jump and a pistol." },
+  { enemies: squad(5, 0, 1), title: "Crossfire", gains: "Shooting keeps a combo alive. Dodge, then Strike, for Slipstream." },
+  { enemies: squad(6, 0, 2), title: "Counters and signature kicks", gains: "Block just before a hit lands to counter. Cyclone, Low tide, Guillotine and Static." },
+  { enemies: squad(7, 0, 3), title: "Launchers and air combat", gains: "Skyhook, Riser and Undertow throw them up. Jump and follow." },
+  { enemies: squad(8, 1, 3), title: "Close quarters", gains: "The Breaker shotgun, Point blank, and gun and wall finishers." },
+  { enemies: squad(9, 2, 3), title: "Wall flips and sprint attacks", gains: "Dodge into machinery to flip off it. Sprint for Redline and Comet. Dodge in mid-air." },
+  { enemies: squad(9, 4, 3), title: "Twin pistols", gains: "Two guns, two targets. Verdict and the crowd finisher." },
+  { enemies: squad(10, 5, 3), title: "Dead time", gains: "Bullet time lasts longer and marks three targets. Finishers can be chained." },
+  { enemies: squad(9, 7, 4), title: "Overdrive", gains: "Backdraft and Fault line. Long combos hit harder and recover faster." },
   { enemies: ["boss"], title: "Zero Protocol", gains: `The last finisher. It only opens on ${BOSS_NAME}.` },
 ];
+
+/** How many share the roof at once; the rest leap in as places open. */
+export const together = (round: number) => 3 + round;
+
+/** Who answers when the boss calls, as his second and third phases begin. */
+export const GUARDS: Record<2 | 3, EnemyRole[]> = { 2: [W, W, W, G], 3: [E, W, E, W, G] };
 
 /** Abilities that are not single moves, by the round that grants them. */
 const GRANTS = { gunCombo: 2, counter: 3, airCombo: 4, breaker: 5, wallFlip: 6, sprintAttack: 6, airDodge: 6, twin: 7, deadTime: 8, overdrive: 9, ultimate: 10 } as const;
@@ -42,13 +56,13 @@ export const can = (ability: Ability, round: number) => round >= GRANTS[ability]
 export function difficulty(round: number) {
   const k = (round - 1) / (ROUNDS - 1);
   return {
-    hp: 1 + k * 1.1,
+    hp: 1 + k * 0.75,
     damage: 0.75 + k * 0.6,
     speed: 1 + k * 0.28,
     /** Seconds of warning shrink, but never below what a person can react to. */
     windup: 1.15 - k * 0.35,
     /** How many may be mid-attack at once. */
-    attackers: 1 + Math.floor(k * 2.99),
+    attackers: 1 + Math.floor(k * 3.99),
     shooters: round < 5 ? 1 : 2,
     block: 0.06 + k * 0.3,
     dodge: 0.03 + k * 0.25,
