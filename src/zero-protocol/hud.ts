@@ -1,9 +1,18 @@
-import { COMBO_LIST } from "./moves";
+import type { Action } from "./input";
+import { COMBO_LIST, unlocked } from "./moves";
+import { LADDER, MOVE_SINCE } from "./rounds";
+import { DEFAULT_KEYS } from "./settings";
+import type { Settings } from "./settings";
 
 import "./zero-protocol.css";
 
 /* The interface is plain DOM over the canvas, owned by the game so the page
    that hosts it only has to provide an empty element. */
+
+const PAD: [Action, string][] = [
+  ["attack", "Strike"], ["heavy", "Heavy"], ["dodge", "Dodge"], ["jump", "Jump"], ["shoot", "Shoot"], ["block", "Block"],
+  ["focus", "Slow"], ["lock", "Lock"], ["swap", "Swap"], ["interact", "Resupply"], ["finisher", "Finish"],
+];
 
 const TEMPLATE = `
 <canvas class="zp-canvas" tabindex="0" aria-label="Zero Protocol, a third-person rooftop combat game"></canvas>
@@ -11,60 +20,58 @@ const TEMPLATE = `
 <div class="zp-tint" aria-hidden="true"></div>
 <div class="zp-bars" aria-hidden="true"></div>
 <div class="zp-hud">
+  <div class="zp-target" aria-hidden="true"></div>
+  ${"<div class=\"zp-threat\" aria-hidden=\"true\"></div>".repeat(4)}
   <div class="zp-vitals">
     <div class="zp-meter zp-health" role="meter" aria-label="Health" aria-valuemin="0" aria-valuemax="100"><i></i></div>
     <div class="zp-meter zp-focus" role="meter" aria-label="Bullet time" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+    <div class="zp-wave"></div>
   </div>
-  <div class="zp-wave"></div>
+  <div class="zp-foe"><span></span><div class="zp-meter" role="meter" aria-label="Enemy health" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>
   <div class="zp-combo" aria-hidden="true"><b></b><span></span></div>
   <div class="zp-move" aria-hidden="true"></div>
+  <button type="button" class="zp-ammo" data-act="reload" aria-label="Reload"><b></b><span></span></button>
   <div class="zp-stick" aria-hidden="true"><i></i></div>
-  <div class="zp-pad">
-    <button type="button" data-act="focus">Focus</button>
-    <button type="button" data-act="heavy">Heavy</button>
-    <button type="button" data-act="dodge">Dodge</button>
-    <button type="button" data-act="attack">Strike</button>
-  </div>
+  <div class="zp-pad">${PAD.map(([a, label]) => `<button type="button" data-act="${a}">${label}</button>`).join("")}</div>
 </div>
-<div class="zp-tools">
-  <button type="button" data-ui="mute" aria-pressed="false">Sound</button>
-  <button type="button" data-ui="pause">Pause</button>
-</div>
+<div class="zp-tools"><button type="button" data-ui="pause">Pause</button></div>
+<div class="zp-card" role="status"><small></small><b></b><p></p></div>
 <p class="zp-line" role="status"></p>
-<button type="button" class="zp-skip" data-ui="skip">Skip intro</button>
-<div class="zp-panel">
+<div class="zp-panel" role="dialog" aria-label="Menu">
   <h1></h1>
   <p class="zp-copy"></p>
-  <button type="button" class="zp-go" data-ui="go"></button>
-  <dl class="zp-keys">
-    <div><dt>Move</dt><dd>WASD or left thumb</dd></div>
-    <div><dt>Look</dt><dd>Mouse, arrow keys or right thumb</dd></div>
-    <div><dt>Strike</dt><dd>Left click or J</dd></div>
-    <div><dt>Heavy</dt><dd>Right click or K</dd></div>
-    <div><dt>Dodge</dt><dd>Space</dd></div>
-    <div><dt>Focus (bullet time)</dt><dd>Shift or F</dd></div>
-  </dl>
-  <details class="zp-moves">
-    <summary>Combo list</summary>
-    <p>L is Strike, H is Heavy. Dodge back to backflip, sideways to cartwheel, forward to roll.</p>
-    <dl>${COMBO_LIST.map(([name, how]) => `<div><dt>${name}</dt><dd>${how}</dd></div>`).join("")}</dl>
-  </details>
-</div>`;
+  <nav class="zp-menu"></nav>
+  <div class="zp-page"></div>
+</div>
+<div class="zp-arrange"><p>Drag the buttons where your thumbs want them.</p><button type="button" data-ui="arranged">Done</button><button type="button" data-ui="unarrange">Put them back</button></div>
+<div class="zp-rotate"><b>Turn your phone sideways</b><p>Zero Protocol is played in landscape.</p></div>`;
 
-export type HudState = "title" | "intro" | "play" | "paused" | "over";
+export type HudState = "menu" | "play" | "scene" | "over";
+export interface MenuItem {
+  ui: string;
+  label: string;
+}
+
+const KEY_LABELS: [Action, string][] = [
+  ["attack", "Strike"], ["heavy", "Heavy"], ["shoot", "Shoot"], ["block", "Block and counter"], ["dodge", "Dodge"], ["jump", "Jump"],
+  ["sprint", "Sprint"], ["lock", "Lock on, next target"], ["focus", "Bullet time"], ["finisher", "Finisher"], ["reload", "Reload"],
+  ["interact", "Resupply at a crate"], ["weapon1", "Sidearm"], ["weapon2", "Breaker"], ["weapon3", "Twin pistols"],
+];
+const keyName = (code: string) =>
+  ({ Mouse0: "Left mouse", Mouse1: "Middle mouse", Mouse2: "Right mouse", ShiftLeft: "Shift" })[code] ?? code.replace(/^(Key|Digit)/, "");
 
 export class Hud {
   readonly canvas: HTMLCanvasElement;
   readonly stick: HTMLElement;
+  /** True while the touch buttons are being dragged about. */
+  arranging = false;
   private readonly root: HTMLElement;
-  private readonly combo: HTMLElement;
-  private readonly health: HTMLElement;
-  private readonly focus: HTMLElement;
-  private readonly rushEl: HTMLElement;
-  private readonly waveEl: HTMLElement;
-  private slowKey = "";
-  private readonly last = new Map<HTMLElement, string>();
+  private readonly el: Record<"combo" | "health" | "focus" | "rush" | "wave" | "foe" | "ammo" | "target" | "move" | "page" | "card", HTMLElement>;
+  private readonly foeBar: HTMLElement;
+  private readonly threats: HTMLElement[];
+  private readonly last = new Map<Element | string, string>();
   private lineTimer = 0;
+  private cardTimer = 0;
 
   constructor(host: HTMLElement) {
     this.root = document.createElement("div");
@@ -73,19 +80,33 @@ export class Hud {
     host.append(this.root);
     this.canvas = this.root.querySelector("canvas")!;
     this.stick = this.find(".zp-stick");
-    this.combo = this.find(".zp-combo");
-    this.health = this.find(".zp-health");
-    this.focus = this.find(".zp-focus");
-    this.rushEl = this.find(".zp-rush");
-    this.waveEl = this.find(".zp-wave");
+    const f = (n: string) => this.find(`.zp-${n}`);
+    this.el = { combo: f("combo"), health: f("health"), focus: f("focus"), rush: f("rush"), wave: f("wave"), foe: f("foe"), ammo: f("ammo"), target: f("target"), move: f("move"), page: f("page"), card: f("card") };
+    this.foeBar = this.find(".zp-foe .zp-meter");
+    this.threats = [...this.root.querySelectorAll<HTMLElement>(".zp-threat")];
   }
 
   private find(selector: string) {
     return this.root.querySelector<HTMLElement>(selector)!;
   }
 
+  /** True when the value differs from the last one written there. */
+  private changed(key: Element | string, value: string) {
+    if (this.last.get(key) === value) return false;
+    this.last.set(key, value);
+    return true;
+  }
+
   on(selector: string, type: string, handler: (event: Event) => void, signal: AbortSignal) {
     for (const el of this.root.querySelectorAll(selector)) el.addEventListener(type, handler, { signal });
+  }
+
+  /** Menus are rebuilt as they change, so their clicks are caught here. */
+  onMenu(handler: (ui: string) => void, signal: AbortSignal) {
+    this.root.addEventListener("click", (e) => {
+      const ui = (e.target as Element).closest<HTMLElement>("[data-ui]")?.dataset.ui;
+      if (ui) handler(ui);
+    }, { signal });
   }
 
   state(state: HudState) {
@@ -96,13 +117,177 @@ export class Hud {
     this.root.dataset.touch = "";
   }
 
-  panel(title: string, copy: string, action: string) {
+  /* ---------- menus ---------- */
+
+  menu(title: string, copy: string, items: MenuItem[]) {
     this.find("h1").textContent = title;
     this.find(".zp-copy").textContent = copy;
-    const go = this.find(".zp-go");
-    go.textContent = action;
-    go.focus({ preventScroll: true });
+    this.el.page.replaceChildren();
+    this.items(items);
+    this.find(".zp-panel").scrollTop = 0;
   }
+
+  private items(items: MenuItem[]) {
+    const nav = this.find(".zp-menu");
+    nav.replaceChildren(...items.map((item, i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset.ui = item.ui;
+      b.textContent = item.label;
+      b.classList.toggle("zp-go", i === 0);
+      return b;
+    }));
+    (nav.firstElementChild as HTMLElement | null)?.focus({ preventScroll: true });
+  }
+
+  combos(round: number) {
+    this.menu("Combo guide", "L is Strike, H is Heavy.", [{ ui: "back", label: "Back" }]);
+    const list = document.createElement("dl");
+    list.className = "zp-list";
+    for (const [name, how, move] of COMBO_LIST) {
+      const row = document.createElement("div");
+      const open = unlocked(move, round);
+      row.classList.toggle("locked", !open);
+      const dt = document.createElement("dt");
+      const dd = document.createElement("dd");
+      dt.textContent = name;
+      dd.textContent = open ? how : `Round ${MOVE_SINCE[move]}`;
+      row.append(dt, dd);
+      list.append(row);
+    }
+    const more = document.createElement("p");
+    more.textContent = "Finish appears when an enemy is stunned or nearly beaten, and after every ten hits in a row. Which finisher you get depends on range, ammunition, what is behind them and how many are around you.";
+    this.el.page.replaceChildren(list, more);
+  }
+
+  /** Rebinding: choose an action, then press the key it should use. */
+  controls(settings: Settings, changed: () => void) {
+    this.menu("Controls", "Touch: left thumb moves, push fully to sprint. Drag the right side to look, tap an enemy to target them. Gamepads work too.", [
+      { ui: "back", label: "Back" }, { ui: "arrange", label: "Move touch buttons" }, { ui: "defaultKeys", label: "Reset keys" },
+    ]);
+    const list = document.createElement("div");
+    list.className = "zp-list";
+    for (const [action, label] of KEY_LABELS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      const show = () => {
+        const codes = Object.keys(settings.keys).filter((c) => settings.keys[c] === action);
+        b.replaceChildren(label, Object.assign(document.createElement("span"), { textContent: codes.map(keyName).join(", ") || "Not set" }));
+      };
+      show();
+      b.addEventListener("click", () => {
+        b.lastElementChild!.textContent = "Press a key";
+        addEventListener("keydown", (e) => {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          if (e.code !== "Escape" && !/^Key[WASDP]$|^Arrow|^Tab$/.test(e.code)) {
+            const keys = Object.fromEntries(Object.entries(settings.keys).filter(([c, a]) => c !== e.code && (a !== action || c.startsWith("Mouse"))));
+            settings.keys = { ...keys, [e.code]: action };
+            changed();
+          }
+          this.controls(settings, changed);
+        }, { capture: true, once: true });
+      });
+      list.append(b);
+    }
+    this.el.page.replaceChildren(list);
+  }
+
+  resetKeys(settings: Settings) {
+    settings.keys = { ...DEFAULT_KEYS };
+  }
+
+  settings(settings: Settings, frameRate: string, changed: () => void) {
+    this.menu("Settings", frameRate, [{ ui: "back", label: "Back" }, { ui: "arrange", label: "Move touch buttons" }]);
+    const form = document.createElement("div");
+    form.className = "zp-form";
+    const row = (label: string, field: HTMLElement) => {
+      const l = document.createElement("label");
+      l.append(label, field);
+      form.append(l);
+    };
+    const choice = <K extends "quality" | "fps">(label: string, key: K, options: [Settings[K], string][]) => {
+      const select = document.createElement("select");
+      for (const [value, text] of options) select.add(new Option(text, String(value), false, settings[key] === value));
+      select.addEventListener("change", () => {
+        settings[key] = options[select.selectedIndex][0];
+        changed();
+      });
+      row(label, select);
+    };
+    const slider = (label: string, key: "effects" | "music" | "look" | "scale" | "opacity", min: number, max: number) => {
+      const input = Object.assign(document.createElement("input"), { type: "range", min: String(min), max: String(max), step: "0.05" });
+      input.value = String(settings[key]);
+      input.addEventListener("input", () => {
+        settings[key] = input.valueAsNumber;
+        changed();
+      });
+      row(label, input);
+    };
+    const toggle = (label: string, key: "vibration" | "autoCamera" | "assist") => {
+      const input = Object.assign(document.createElement("input"), { type: "checkbox", checked: settings[key] });
+      input.addEventListener("change", () => {
+        settings[key] = input.checked;
+        changed();
+      });
+      row(label, input);
+    };
+    choice("Graphics", "quality", [["auto", "Automatic"], ["low", "Low, older phones"], ["medium", "Medium"], ["high", "High"], ["ultra", "Ultra, newest phones"]]);
+    choice("Frame rate", "fps", [[60, "60, smoothest"], [30, "30, saves battery"]]);
+    slider("Sound effects", "effects", 0, 1);
+    slider("Music", "music", 0, 1);
+    slider("Look speed", "look", 0.4, 2);
+    slider("Button size", "scale", 0.8, 1.3);
+    slider("Button visibility", "opacity", 0.3, 1);
+    toggle("Vibration (Android only)", "vibration");
+    toggle("Camera follows the fight", "autoCamera");
+    toggle("Aim assist for attacks", "assist");
+    this.el.page.replaceChildren(form);
+  }
+
+  /** Applies size, visibility and any custom button positions. */
+  layout(settings: Settings) {
+    this.root.style.setProperty("--pad", String(settings.scale));
+    this.root.style.setProperty("--pad-alpha", String(settings.opacity));
+    for (const b of this.root.querySelectorAll<HTMLElement>("[data-act]")) {
+      const [x, y] = settings.layout[b.dataset.act!] ?? [0, 0];
+      b.style.translate = `${x}px ${y}px`;
+    }
+  }
+
+  arrange(on: boolean, settings: Settings, changed: () => void, signal: AbortSignal) {
+    this.arranging = on;
+    this.root.toggleAttribute("data-arranging", on);
+    if (!on || this.last.has("arrange")) return;
+    this.last.set("arrange", "1");
+    let drag: { id: number; x: number; y: number; from: [number, number]; act: string } | null = null;
+    this.on("[data-act]", "pointerdown", (event) => {
+      const e = event as PointerEvent;
+      const b = e.currentTarget as HTMLElement;
+      if (!this.arranging) return;
+      b.setPointerCapture(e.pointerId);
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, from: settings.layout[b.dataset.act!] ?? [0, 0], act: b.dataset.act! };
+    }, signal);
+    this.on("[data-act]", "pointermove", (event) => {
+      const e = event as PointerEvent;
+      if (!this.arranging || drag?.id !== e.pointerId) return;
+      const b = e.currentTarget as HTMLElement;
+      const box = b.getBoundingClientRect();
+      const now = settings.layout[drag.act] ?? [0, 0];
+      /* Never let a button leave the screen: it could not be dragged back. */
+      const home = [box.left - now[0], box.top - now[1]];
+      const x = Math.max(4, Math.min(innerWidth - box.width - 4, home[0] + drag.from[0] + e.clientX - drag.x)) - home[0];
+      const y = Math.max(4, Math.min(innerHeight - box.height - 4, home[1] + drag.from[1] + e.clientY - drag.y)) - home[1];
+      settings.layout = { ...settings.layout, [drag.act]: [Math.round(x), Math.round(y)] };
+      this.layout(settings);
+    }, signal);
+    this.on("[data-act]", "pointerup", () => {
+      if (drag) changed();
+      drag = null;
+    }, signal);
+  }
+
+  /* ---------- in play ---------- */
 
   line(text: string, seconds = 2.6) {
     const el = this.find(".zp-line");
@@ -112,71 +297,111 @@ export class Hud {
     if (text) this.lineTimer = window.setTimeout(() => el.classList.remove("on"), seconds * 1000);
   }
 
-  /** Names the combo that just landed. */
-  move(name: string) {
-    const el = this.find(".zp-move");
+  /** Round introduction: what just arrived and what you can now do. */
+  card(small: string, title: string, copy: string, seconds: number) {
+    const { card } = this.el;
+    card.children[0].textContent = small;
+    card.children[1].textContent = title;
+    card.children[2].textContent = copy;
+    card.classList.add("on");
+    clearTimeout(this.cardTimer);
+    this.cardTimer = window.setTimeout(() => card.classList.remove("on"), seconds * 1000);
+  }
+
+  roundCard(round: number) {
+    this.card(`Round ${round}`, LADDER[round - 1].title, LADDER[round - 1].gains, 4.2);
+  }
+
+  /** Names the combo or finisher that just landed. */
+  move(name: string, big = false) {
+    const el = this.el.move;
     el.textContent = name;
+    el.classList.toggle("big", big);
     el.getAnimations().forEach((a) => a.cancel());
     el.animate(
       [{ opacity: 0, transform: "translateX(24px)" }, { opacity: 1, transform: "none", offset: 0.12 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }],
-      { duration: 1100, easing: "ease-out" },
+      { duration: big ? 2000 : 1100, easing: "ease-out" },
     );
   }
 
   rush(v: number) {
     const s = v.toFixed(2);
-    if (this.last.get(this.rushEl) === s) return;
-    this.last.set(this.rushEl, s);
-    this.rushEl.style.opacity = s;
+    if (this.changed(this.el.rush, s)) this.el.rush.style.opacity = s;
   }
 
   private meter(el: HTMLElement, value: number) {
     const v = String(Math.round(value));
-    if (this.last.get(el) === v) return;
-    this.last.set(el, v);
+    if (!this.changed(el, v)) return;
     el.setAttribute("aria-valuenow", v);
     (el.firstElementChild as HTMLElement).style.transform = `scaleX(${value / 100})`;
     el.classList.toggle("low", value < 30);
   }
 
-  update(health: number, focus: number, combo: number, ready: boolean, comboLeft: number, wave: string, slow: number, hurt: number) {
-    this.meter(this.health, health);
-    this.meter(this.focus, focus);
-    const count = this.combo.firstElementChild!;
-    const key = `${combo}${ready}`;
-    if (this.last.get(this.combo) !== key) {
-      this.last.set(this.combo, key);
-      this.combo.classList.toggle("on", combo > 1);
+  /** Screen position in CSS pixels, or null to hide. */
+  target(at: { x: number; y: number; size: number } | null, locked: boolean, open: boolean) {
+    const el = this.el.target;
+    if (this.changed(el, `${!!at}${locked}${open}`)) {
+      el.classList.toggle("on", !!at);
+      el.classList.toggle("locked", locked);
+      el.classList.toggle("open", open);
+    }
+    if (at) el.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px) scale(${at.size.toFixed(2)})`;
+  }
+
+  /** Arrows round the screen toward attackers you cannot see. */
+  threat(i: number, angle: number | null) {
+    const el = this.threats[i];
+    if (this.changed(el, angle === null ? "" : "on")) el.classList.toggle("on", angle !== null);
+    if (angle !== null) el.style.transform = `rotate(${angle.toFixed(2)}rad)`;
+  }
+
+  foe(name: string, health: number) {
+    if (this.changed(this.el.foe, name)) {
+      this.el.foe.classList.toggle("on", name !== "");
+      if (name) this.el.foe.firstElementChild!.textContent = name;
+    }
+    if (name) this.meter(this.foeBar, health);
+  }
+
+  ammo(label: string, magazine: number, reserve: number, reloading: boolean) {
+    if (!this.changed(this.el.ammo, `${label}${magazine}/${reserve}${reloading}`)) return;
+    this.el.ammo.firstElementChild!.textContent = reloading ? "Reloading" : `${magazine} / ${reserve}`;
+    this.el.ammo.lastElementChild!.textContent = label;
+    this.el.ammo.classList.toggle("low", !reloading && magazine <= 2);
+  }
+
+  /** Shows only the buttons that would do something now. */
+  offer(which: Partial<Record<"finisher" | "interact" | "swap", boolean>>) {
+    for (const [act, on] of Object.entries(which)) {
+      if (this.changed(`offer-${act}`, String(on))) this.find(`.zp-pad [data-act=${act}]`).classList.toggle("on", on);
+    }
+  }
+
+  update(health: number, focus: number, combo: number, comboLeft: number, wave: string, slow: number, hurt: number) {
+    const el = this.el;
+    this.meter(el.health, health);
+    this.meter(el.focus, focus);
+    if (this.changed(el.combo, String(combo))) {
+      el.combo.classList.toggle("on", combo > 1);
       if (combo > 1) {
+        const count = el.combo.firstElementChild!;
         count.textContent = String(combo);
-        this.combo.lastElementChild!.textContent = ready ? "Finisher ready" : "hits";
-        this.combo.classList.toggle("ready", ready);
+        el.combo.lastElementChild!.textContent = "hits";
         count.getAnimations().forEach((a) => a.cancel());
         count.animate([{ transform: "scale(1.5)" }, { transform: "none" }], { duration: 160, easing: "ease-out" });
       }
     }
-    if (combo > 1) this.combo.style.setProperty("--left", comboLeft.toFixed(2));
-    const { waveEl } = this;
-    if (this.last.get(waveEl) !== wave) {
-      this.last.set(waveEl, wave);
-      waveEl.textContent = wave;
-    }
+    if (combo > 1) el.combo.style.setProperty("--left", comboLeft.toFixed(2));
+    if (this.changed(el.wave, wave)) el.wave.textContent = wave;
     /* Restyling a full-screen gradient is not free: only when it changed. */
-    const tint = `${slow.toFixed(1)} ${hurt.toFixed(1)}`;
-    if (tint === this.slowKey) return;
-    this.slowKey = tint;
+    if (!this.changed("tint", `${slow.toFixed(1)} ${hurt.toFixed(1)}`)) return;
     this.root.style.setProperty("--slow", slow.toFixed(1));
     this.root.style.setProperty("--hurt", hurt.toFixed(1));
   }
 
-  muted(muted: boolean) {
-    const b = this.find("[data-ui=mute]");
-    b.setAttribute("aria-pressed", String(muted));
-    b.textContent = muted ? "Muted" : "Sound";
-  }
-
   dispose() {
     clearTimeout(this.lineTimer);
+    clearTimeout(this.cardTimer);
     this.root.remove();
   }
 }

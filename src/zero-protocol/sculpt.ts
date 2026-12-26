@@ -125,21 +125,23 @@ export const headGeometry = (cols: number, rows: number) => headGrid(cols, rows,
 
 /** Scalp shell. It dives under the skin outside the hairline, which leaves a
     natural edge, and is combed back in ridges. */
-export function hairGeometry(cols: number, rows: number, volume: number) {
+export function hairGeometry(cols: number, rows: number, volume: number, parted = false) {
   const n = new THREE.Vector3();
   return headGrid(cols, rows, (sinT, cosT, angle, out) => {
     headPoint(sinT, cosT, angle, out);
     const a = Math.abs(angle);
     /* High at the forehead with receding temples, sideburns, then the nape. */
-    const line = a < 0.95 ? 0.07 - 0.004 * Math.cos(angle * 5) + 0.006 * bump(a, 0, 0.62, 0, 0.2, 1) : a < 1.62 ? 0.067 - 0.075 * step(0.95, 1.3, a) : -0.008 - 0.056 * step(1.75, 2.2, a);
+    const line = a < 0.95 && parted ? 0.066 - 0.007 * step(0.1, 0.8, -angle) : a < 0.95 ? 0.07 - 0.004 * Math.cos(angle * 5) + 0.006 * bump(a, 0, 0.62, 0, 0.2, 1) : a < 1.62 ? 0.067 - 0.075 * step(0.95, 1.3, a) : -0.008 - 0.056 * step(1.75, 2.2, a);
     const inside = step(line - 0.004, line + 0.004, out.y);
     const body = step(line, line + 0.028, out.y);
     const top = step(0.04, 0.1, out.y);
     /* Strands run front to back, so ridges are constant angle about z. */
-    const strand = Math.atan2(out.x, out.y + 0.03);
+    const strand = parted ? out.z * 9 + out.x * 5 : Math.atan2(out.x, out.y + 0.03);
     const comb = Math.sin(strand * 21 + out.z * 14) * 0.0013 + Math.sin(strand * 47 - out.z * 22) * 0.0007;
     n.copy(out).normalize();
-    const lift = -0.005 + inside * (0.0062 + body * (0.006 + comb * 1.5 + top * volume));
+    const lift = -0.005 + inside * (0.0062 + body * (0.006 + comb * 1.5 + top * volume * (parted ? 1.15 - step(-0.05, 0.06, out.x) * 0.5 : 1)))
+      /* The parting itself. */
+      - (parted ? 0.007 * top * bump(out.x, 0, 0.034 + out.z * 0.05, 0, 0.0045, 1) : 0);
     out.addScaledVector(n, lift);
   });
 }

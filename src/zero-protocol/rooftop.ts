@@ -59,7 +59,7 @@ function floorAlbedo(size: number) {
     ctx.lineTo(size, at(v));
     ctx.stroke();
   }
-  /* Helipad. */
+  /* Kairos Tower's emblem: a ring, a slashed zero and a dashed walkway. */
   const cx = at(0);
   const cz = at(-4);
   ctx.fillStyle = "rgba(18,26,27,.6)";
@@ -79,9 +79,13 @@ function floorAlbedo(size: number) {
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.fillStyle = "#9aa29a";
-  ctx.fillRect(cx - 2.4 * s, cz - 3 * s, 0.95 * s, 6 * s);
-  ctx.fillRect(cx + 1.45 * s, cz - 3 * s, 0.95 * s, 6 * s);
-  ctx.fillRect(cx - 2.4 * s, cz - 0.48 * s, 4.8 * s, 0.95 * s);
+  ctx.strokeStyle = "#9aa29a";
+  ctx.lineWidth = 0.9 * s;
+  ctx.beginPath();
+  ctx.ellipse(cx, cz, 2 * s, 3 * s, 0, 0, 7);
+  ctx.moveTo(cx + 3 * s, cz - 3.6 * s);
+  ctx.lineTo(cx - 3 * s, cz + 3.6 * s);
+  ctx.stroke();
   /* Hazard stripes in front of the access door. */
   ctx.save();
   ctx.beginPath();
@@ -302,6 +306,9 @@ function buildStatic(b: StaticBox, fans: THREE.Matrix4[]): THREE.BufferGeometry[
 }
 
 export interface Prop {
+  kind: "crate" | "barrel" | "cone" | "cart";
+  /** Where it starts each round. */
+  home: [number, number, number];
   mesh: THREE.Mesh;
   x: number;
   y: number;
@@ -381,6 +388,8 @@ export class Rooftop {
     ]);
     const barrel = merge([
       part(cyl(0.38, 0.38, 1.05, 16), 0x7a2a1c, { rough: 0.3 }),
+      /* Lit band: this one goes up when shot. */
+      part(cyl(0.386, 0.386, 0.1, 16), 0xff7a2a, { glow: 1.4 }),
       part(cyl(0.41, 0.41, 0.06, 16), DARK, { pos: [0, 0.2, 0] }),
       part(cyl(0.41, 0.41, 0.06, 16), DARK, { pos: [0, -0.2, 0] }),
     ]);
@@ -394,16 +403,16 @@ export class Rooftop {
       ...[-0.2, 0, 0.2].map((y) => part(box(1, 0.03, 0.02), 0xb8c0c0, { pos: [0, y + 0.05, 0.31] })),
       part(cyl(0.03, 0.03, 0.6), STEEL, { rot: [Math.PI / 2, 0, 0], pos: [0.62, 0.38, 0] }),
     ]);
-    const place = (g: THREE.BufferGeometry, x: number, z: number, y: number, r: number, mass: number) => {
+    const place = (kind: Prop["kind"], g: THREE.BufferGeometry, x: number, z: number, y: number, r: number, mass: number) => {
       const mesh = new THREE.Mesh(g, solid);
       mesh.castShadow = true;
       this.group.add(mesh);
-      this.props.push({ mesh, x, y, z, vx: 0, vy: 0, vz: 0, r, spin: Math.random() * 3, tilt: 0, mass });
+      this.props.push({ kind, home: [x, y, z], mesh, x, y, z, vx: 0, vy: 0, vz: 0, r, spin: Math.random() * 3, tilt: 0, mass });
     };
-    for (const [x, z] of [[-13.5, -14], [-13.2, -12.7], [9, 12], [20, -9], [-9, 21]]) place(crate, x, z, 0.45, 0.6, 1.5);
-    for (const [x, z] of [[12.2, -14], [12.9, -13], [-17, 12], [16, 6], [-8, 14]]) place(barrel, x, z, 0.53, 0.42, 1);
-    for (const [x, z] of [[-3.6, 20], [3.6, 20], [8, -14], [-8, -15]]) place(cone, x, z, 0.33, 0.28, 0.4);
-    place(cart, 9.5, 18.6, 0.38, 0.6, 1.4);
+    for (const [x, z] of [[-13.5, -14], [-13.2, -12.7], [9, 12], [20, -9], [-9, 21]]) place("crate", crate, x, z, 0.45, 0.6, 1.5);
+    for (const [x, z] of [[12.2, -14], [12.9, -13], [-17, 12], [16, 6], [-8, 14]]) place("barrel", barrel, x, z, 0.53, 0.42, 1);
+    for (const [x, z] of [[-3.6, 20], [3.6, 20], [8, -14], [-8, -15]]) place("cone", cone, x, z, 0.33, 0.28, 0.4);
+    place("cart", cart, 9.5, 18.6, 0.38, 0.6, 1.4);
 
     const soft = radialTexture([[0, "rgba(255,255,255,.5)"], [0.5, "rgba(255,255,255,.14)"], [1, "transparent"]], 128);
     for (let i = 0; i < (high ? 14 : 8); i++) {
@@ -432,6 +441,15 @@ export class Rooftop {
 
   resetGlass() {
     this.panels.forEach((_, i) => this.setPanel(i, false));
+  }
+
+  resetProps() {
+    for (const p of this.props) {
+      [p.x, p.y, p.z] = p.home;
+      p.vx = p.vy = p.vz = p.tilt = 0;
+      p.mesh.visible = true;
+      p.mesh.position.set(p.x, p.y, p.z);
+    }
   }
 
   update(dt: number, time: number) {

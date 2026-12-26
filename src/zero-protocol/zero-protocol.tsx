@@ -14,7 +14,7 @@ export function ZeroProtocol() {
       .then(({ Game }) => {
         if (gone || !host.current) return;
         game = new Game(host.current);
-        /* Tuning handle: zeroProtocol.helicopters[0].flight.radius = 60 */
+        /* Handle for the console and the browser checks. */
         Object.assign(window, { zeroProtocol: game });
       })
       .catch((error: unknown) => {

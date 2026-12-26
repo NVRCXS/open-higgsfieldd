@@ -3,50 +3,8 @@ import { test } from "node:test";
 
 import { circleBox, createPanels, firstHit, segmentBox, STATICS } from "./arena.ts";
 import { COMBO_LIST, MOVES, nextMove } from "./moves.ts";
-import { ALPHA_FLIGHT, BRAVO_FLIGHT, createFlight, stepFlight } from "./flight.ts";
-
-const DT = 1 / 60;
-
-for (const [name, config, sign] of [["alpha", ALPHA_FLIGHT, 1], ["bravo", BRAVO_FLIGHT, -1]]) {
-  test(`${name} orbits, faces its velocity and banks into the turn`, () => {
-    const s = createFlight(config, 0.4);
-    let swept = 0;
-    for (let i = 0; i < 60 * 60; i++) {
-      const before = { ...s };
-      stepFlight(s, config, DT);
-      const dx = s.x - before.x;
-      const dz = s.z - before.z;
-      const speed = Math.hypot(dx, dz) / DT;
-      assert.ok(speed > config.speed * 0.8 && speed < config.speed * 1.3, `speed ${speed}`);
-      /* Clockwise from above (x east, z south) means the angle increases. */
-      swept += s.angle - before.angle;
-      assert.ok((Math.sin(s.yaw) * dx + Math.cos(s.yaw) * dz) / Math.hypot(dx, dz) > 0.99);
-      const r = Math.hypot(s.x, s.z);
-      assert.ok(Math.abs(r - config.radius) <= config.radiusSway + 0.01);
-      assert.ok(Math.abs(s.y - config.altitude) <= config.altitudeBob + 0.01);
-      /* Up vector after roll, then yaw, must lean toward the tower. */
-      const upX = -Math.sin(s.roll);
-      const lean = (upX * Math.cos(s.yaw) * -s.x + upX * -Math.sin(s.yaw) * -s.z) / r;
-      assert.ok(lean > 0.2, `lean ${lean}`);
-    }
-    assert.equal(Math.sign(swept), sign);
-    assert.ok(Math.abs(swept) > Math.PI * 2, "completes a lap in a minute");
-  });
-}
-
-test("flight paths never meet", () => {
-  const top = ALPHA_FLIGHT.altitude + ALPHA_FLIGHT.altitudeBob;
-  assert.ok(BRAVO_FLIGHT.altitude - BRAVO_FLIGHT.altitudeBob - top > 5);
-});
-
-test("config edits ease in", () => {
-  const s = createFlight(ALPHA_FLIGHT, 0);
-  const wide = { ...ALPHA_FLIGHT, radius: 90 };
-  stepFlight(s, wide, DT);
-  assert.ok(s.radius < 47);
-  for (let i = 0; i < 900; i++) stepFlight(s, wide, DT);
-  assert.ok(Math.abs(s.radius - 90) < 0.1);
-});
+import { Arsenal, WEAPONS } from "./guns.ts";
+import { bossPhase, chooseFinisher, difficulty, LADDER, MOVE_SINCE } from "./rounds.ts";
 
 test("circleBox separates from outside and from inside", () => {
   const box = { x: 0, z: 0, hx: 2, hz: 1, h: 2 };
@@ -106,14 +64,84 @@ test("a launch opens a fresh air string, and landing closes it", () => {
 });
 
 test("every move is reachable, lands before it can be cancelled, and is listed if named", () => {
-  const seen = new Set(["finisher"]);
-  for (const context of ["ground", "air", "dodge", "sprint"]) {
-    for (let n = 0; n < 16; n++) run(n.toString(2).padStart(4, "0").replace(/0/g, "L").replace(/1/g, "H"), context).forEach((m) => seen.add(m));
+  const seen = new Set();
+  for (const context of ["ground", "air", "jump", "dodge", "sprint", "counter", "gun"]) {
+    for (const round of [1, 10]) {
+      for (let n = 0; n < 32; n++) {
+        let path = "";
+        for (const b of n.toString(2).padStart(5, "0").replace(/0/g, "L").replace(/1/g, "H")) {
+          const step = nextMove(path, b, context, round);
+          seen.add(step.name);
+          path = step.path;
+        }
+      }
+    }
   }
   const listed = COMBO_LIST.map(([names]) => names).join();
   for (const [key, move] of Object.entries(MOVES)) {
     assert.ok(seen.has(key), `${key} unreachable`);
     assert.ok(move.hits.at(-1) < move.cancel, key);
-    if (move.name && key !== "finisher") assert.ok(listed.includes(move.name), `${move.name} not listed`);
+    if (move.name) assert.ok(listed.includes(move.name), `${move.name} not listed`);
   }
+});
+
+test("no press ever yields a locked move, and every round adds something real", () => {
+  for (let round = 1; round <= 10; round++) {
+    for (const context of ["ground", "air", "jump", "dodge", "sprint", "counter", "gun"]) {
+      for (let n = 0; n < 32; n++) {
+        let path = "";
+        for (const b of n.toString(2).padStart(5, "0").replace(/0/g, "L").replace(/1/g, "H")) {
+          const step = nextMove(path, b, context, round);
+          assert.ok((MOVE_SINCE[step.name] ?? 1) <= round, `${step.name} in round ${round}`);
+          path = step.path;
+        }
+      }
+    }
+  }
+  assert.deepEqual(LADDER.map((r) => r.enemies.length), [2, 3, 4, 5, 6, 7, 8, 9, 10, 1]);
+});
+
+test("enemies only get harder", () => {
+  for (let r = 2; r <= 10; r++) {
+    const [a, b] = [difficulty(r - 1), difficulty(r)];
+    for (const k of ["hp", "damage", "speed", "attackers", "shooters", "block", "dodge", "counter"]) assert.ok(b[k] >= a[k], `${k} at ${r}`);
+    assert.ok(b.windup < a.windup && b.windup > 0.7);
+  }
+  assert.deepEqual([1, 0.67, 0.5, 0.33, 0].map(bossPhase), [1, 1, 2, 3, 3]);
+});
+
+test("a magazine empties, reloads from reserve, and respects the fire rate", () => {
+  const a = new Arsenal();
+  assert.equal(a.fire(), "shot");
+  assert.equal(a.fire(), "wait");
+  for (let i = 0; i < 11; i++) {
+    a.step(1);
+    assert.equal(a.fire(), "shot");
+  }
+  a.step(1);
+  assert.equal(a.fire(), "empty");
+  assert.ok(a.startReload());
+  assert.equal(a.fire(), "wait");
+  assert.ok(a.step(5));
+  assert.deepEqual([a.magazine, a.reserve], [12, WEAPONS.sidearm.reserve - 12]);
+  assert.equal(a.startReload(), false, "full");
+  assert.equal(a.select("twin", 6), false, "locked");
+  assert.ok(a.select("twin", 7));
+  assert.equal(a.cycle(7) && a.current, "sidearm");
+});
+
+test("the finisher fits the moment and does not repeat", () => {
+  const base = { round: 9, distance: 2, airborne: false, ammo: 12, armed: false, wall: false, crowd: 1, bulletTime: false, bossOpen: false, last: null };
+  const pick = (o) => chooseFinisher({ ...base, ...o });
+  assert.equal(pick({}), "martial");
+  assert.equal(pick({ last: "martial" }), "gunfu");
+  assert.equal(pick({ armed: true }), "gunfu");
+  assert.equal(pick({ distance: 8 }), "gun");
+  assert.equal(pick({ wall: true }), "wall");
+  assert.equal(pick({ crowd: 4 }), "crowd");
+  assert.equal(pick({ airborne: true }), "aerial");
+  assert.equal(pick({ bulletTime: true, distance: 9 }), "deadTime");
+  assert.equal(pick({ round: 1, armed: true, wall: true, crowd: 4, bulletTime: true }), "martial");
+  assert.equal(pick({ ammo: 0, distance: 8 }), null);
+  assert.equal(pick({ bossOpen: true, distance: 9 }), "ultimate");
 });

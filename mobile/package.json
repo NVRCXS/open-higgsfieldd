@@ -1,0 +1,19 @@
+{
+  "name": "zero-protocol-mobile",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "android": "node build.mjs && cap sync android && node landscape.mjs",
+    "ios": "node build.mjs && cap sync ios && node landscape.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.0.0",
+    "@capacitor/core": "^8.0.0",
+    "@capacitor/ios": "^8.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.0.0",
+    "esbuild": "^0.28.2"
+  }
+}

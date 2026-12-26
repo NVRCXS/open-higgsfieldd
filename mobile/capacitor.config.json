@@ -1,0 +1,7 @@
+{
+  "appId": "com.zeroprotocol.game",
+  "appName": "Zero Protocol",
+  "webDir": "www",
+  "backgroundColor": "#070b0d",
+  "ios": { "contentInset": "never", "scrollEnabled": false }
+}

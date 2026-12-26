@@ -1,3 +1,5 @@
+import { MOVE_SINCE } from "./rounds.ts";
+
 /* The move list and the rules that chain it. Pure data, tested in Node. */
 
 export interface Move {
@@ -28,6 +30,8 @@ export interface Move {
   launch?: boolean;
   /** How far away a target may be and still be reached. */
   range?: number;
+  /** Rounds spent per blow. */
+  shots?: number;
 }
 
 export const MOVES = {
@@ -51,7 +55,15 @@ export const MOVES = {
   airTwo: { clip: "airTwo", hits: [0.12], cancel: 0.2, damage: 12, knock: 0.6, lift: 0, reach: 2.4, air: true },
   airThree: { name: "Zero gravity", clip: "airThree", hits: [0.12, 0.26], cancel: 0.36, damage: 11, knock: 0.8, lift: 0, reach: 2.6, air: true, spin: 1 },
   slam: { name: "Terminal velocity", clip: "slam", hits: [0.2], cancel: 0.4, damage: 40, knock: 4, lift: -15, reach: 2.7, heavy: true, air: true, flip: 1 },
-  finisher: { name: "Zero protocol", clip: "finisher", hits: [0.36], cancel: 0.85, damage: 45, knock: 15, lift: 5, reach: 5.5, heavy: true, wide: true, spin: 2, hop: 1.1 },
+  /** From a jump. `hop` 0 keeps whatever height you already have. */
+  dropPunch: { clip: "slam", hits: [0.2], cancel: 0.36, damage: 16, knock: 4, lift: 0, reach: 2.4, hop: 0 },
+  jumpKnee: { name: "High Redline", clip: "flyingKnee", hits: [0.2], cancel: 0.36, damage: 22, knock: 8, lift: 3.4, reach: 2.3, heavy: true, hop: 0.3, range: 9 },
+  jumpKick: { name: "High Comet", clip: "flyingKick", hits: [0.26], cancel: 0.46, damage: 30, knock: 15, lift: 3.6, reach: 2.5, heavy: true, hop: 0.4, range: 10 },
+  /** The answer to a well-timed block. */
+  reversal: { name: "Reversal", clip: "palms", hits: [0.2], cancel: 0.42, damage: 34, knock: 13, lift: 3.4, reach: 2.6, heavy: true },
+  pointBlank: { name: "Point blank", clip: "pointBlank", hits: [0.14, 0.3], cancel: 0.46, damage: 20, knock: 12, lift: 3.2, reach: 2.6, heavy: true, shots: 1 },
+  backdraft: { name: "Backdraft", clip: "backdraft", hits: [0.12, 0.26, 0.42], cancel: 0.58, damage: 16, knock: 14, lift: 3.6, reach: 2.5, heavy: true, spin: 2 },
+  faultLine: { name: "Fault line", clip: "slam", hits: [0.24], cancel: 0.46, damage: 38, knock: 9, lift: 4.2, reach: 4.2, heavy: true, wide: true, hop: 1.2, flip: 1 },
 } satisfies Record<string, Move>;
 
 export type MoveName = keyof typeof MOVES;
@@ -62,35 +74,54 @@ const GROUND: Record<string, MoveName> = {
   L: "jab", LL: "cross", LLL: "kick", LLLL: "launcher",
   LH: "elbow", LHL: "backfist", LHH: "palms",
   LLH: "sweep", LLHH: "axe",
-  LLLH: "hurricane",
-  H: "hammer", HL: "backfist", HH: "riser",
+  LLLH: "hurricane", LLHL: "backdraft",
+  H: "hammer", HL: "backfist", HH: "riser", HLH: "faultLine",
 };
 const AIR: Record<string, MoveName> = { L: "airOne", LL: "airTwo", LLL: "airThree", LLLL: "slam", H: "slam", LH: "slam", LLH: "slam", LLLH: "slam" };
 
-export type Context = "ground" | "air" | "dodge" | "sprint";
+export type Context = "ground" | "air" | "jump" | "dodge" | "sprint" | "counter" | "gun";
+
+export const unlocked = (name: MoveName, round: number) => round >= (MOVE_SINCE[name] ?? 1);
+
+/** What each situation offers, Strike then Heavy. A locked one falls through
+    to the ordinary string, so a press is never swallowed. */
+const SPECIAL: Partial<Record<Context, [MoveName, MoveName]>> = {
+  dodge: ["dash", "slide"],
+  sprint: ["flyingKnee", "flyingKick"],
+  counter: ["reversal", "reversal"],
+  jump: ["jumpKnee", "jumpKick"],
+};
 
 /** Air strings are prefixed so they never read as ground history. */
-export function nextMove(path: string, button: Button, context: Context): { name: MoveName; path: string } {
-  if (context === "dodge") return { name: button === "L" ? "dash" : "slide", path: "" };
-  if (context === "sprint") return { name: button === "L" ? "flyingKnee" : "flyingKick", path: "" };
-  const air = context === "air";
+export function nextMove(path: string, button: Button, context: Context, round = 10): { name: MoveName; path: string } {
+  const special = context === "gun" && button === "H" ? "pointBlank" : SPECIAL[context]?.[button === "L" ? 0 : 1];
+  if (special && unlocked(special, round)) return { name: special, path: "" };
+  if (context === "jump") return { name: "dropPunch", path: "" };
+  const air = context === "air" && unlocked("airOne", round);
   const table = air ? AIR : GROUND;
   const history = air === path.startsWith("^") ? path.replace("^", "") : "";
-  const next = table[history + button] ? history + button : button;
+  const known = table[history + button];
+  const next = known && unlocked(known, round) ? history + button : button;
   return { name: table[next], path: (air ? "^" : "") + next };
 }
 
-/** For the pause screen. L is Strike, H is Heavy. */
-export const COMBO_LIST: [string, string][] = [
-  ["Skyhook", "L L L L"],
-  ["Cyclone", "L L L H"],
-  ["Low tide, Guillotine", "L L H H"],
-  ["Static", "L H L"],
-  ["Verdict", "L H H"],
-  ["Riser", "H H"],
-  ["Zero gravity", "Launch, then L L L"],
-  ["Terminal velocity", "Launch, then H"],
-  ["Slipstream or Undertow", "Dodge, then L or H"],
-  ["Wall flip", "Dodge into machinery"],
-  ["Redline or Comet", "Sprint, then L or H"],
+/** The combo guide: name, how, and the move whose unlock round it follows. */
+export const COMBO_LIST: [string, string, MoveName][] = [
+  ["Slipstream", "Dodge, then L", "dash"],
+  ["Static", "L H L", "backfist"],
+  ["Low tide", "L L H", "sweep"],
+  ["Guillotine", "L L H H", "axe"],
+  ["Cyclone", "L L L H", "hurricane"],
+  ["Reversal", "Block just in time, then L or H", "reversal"],
+  ["Skyhook", "L L L L", "launcher"],
+  ["Riser", "H H", "riser"],
+  ["Undertow", "Dodge, then H", "slide"],
+  ["Zero gravity", "Launch, then L L L", "airThree"],
+  ["Terminal velocity", "Launch, then H", "slam"],
+  ["High Redline, High Comet", "Jump, then L or H", "jumpKnee"],
+  ["Point blank", "Shoot, then H up close", "pointBlank"],
+  ["Redline, Comet", "Sprint, then L or H", "flyingKnee"],
+  ["Verdict", "L H H", "palms"],
+  ["Backdraft", "L L H L", "backdraft"],
+  ["Fault line", "H L H", "faultLine"],
 ];

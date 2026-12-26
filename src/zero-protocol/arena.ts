@@ -14,7 +14,7 @@ export interface Box {
   h: number;
 }
 
-export type StaticKind = "access" | "ac" | "vent" | "duct" | "tank" | "generator" | "mast";
+export type StaticKind = "access" | "ac" | "vent" | "duct" | "tank" | "generator" | "mast" | "tower";
 export interface StaticBox extends Box {
   kind: StaticKind;
 }
@@ -31,6 +31,8 @@ export const STATICS: StaticBox[] = [
   { kind: "tank", x: 22, z: -3, hx: 2.4, hz: 2.4, h: 5 },
   { kind: "generator", x: 13, z: 21, hx: 2.4, hz: 1.4, h: 1.9 },
   { kind: "mast", x: -23, z: 23, hx: 0.9, hz: 0.9, h: 11 },
+  { kind: "tower", x: -26, z: -26, hx: 0.75, hz: 0.75, h: 9 },
+  { kind: "tower", x: 26, z: 26, hx: 0.75, hz: 0.75, h: 9 },
 ];
 
 export interface GlassPanel extends Box {

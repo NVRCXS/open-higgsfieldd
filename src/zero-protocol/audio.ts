@@ -1,7 +1,5 @@
-import type { Vector3 } from "three";
-
-/* Fully synthesised: no audio files to download. Rotors are positioned with
-   panner nodes; everything passes one filter so bullet time can muffle it. */
+/* Fully synthesised: no audio files to download. Everything passes one filter
+   so bullet time can muffle it. */
 
 export class Sound {
   muted = false;
@@ -9,12 +7,13 @@ export class Sound {
   private readonly master: GainNode;
   private readonly filter: BiquadFilterNode;
   private readonly noise: AudioBuffer;
-  private readonly rotors: { panner: PannerNode; rate: AudioParam; pitch: AudioParam; base: number }[] = [];
+  private readonly music: GainNode;
+  private volume = 0.75;
   private readonly rain: GainNode;
   private nextBeat = 0;
   private step = 0;
 
-  constructor(rotorRates: number[]) {
+  constructor() {
     const c = this.ctx;
     const limiter = c.createDynamicsCompressor();
     this.master = c.createGain();
@@ -29,7 +28,8 @@ export class Sound {
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
 
     this.rain = this.loop("bandpass", 5200, 0.4, 0.05);
-    for (const rate of rotorRates) this.rotors.push(this.rotor(rate));
+    this.music = c.createGain();
+    this.music.connect(this.filter);
   }
 
   private loop(type: BiquadFilterType, frequency: number, q: number, gain: number) {
@@ -47,76 +47,28 @@ export class Sound {
     return g;
   }
 
-  /** Blade slap is noise chopped at the blade-pass rate; the turbine whines on top. */
-  private rotor(base: number) {
-    const c = this.ctx;
-    const panner = new PannerNode(c, { panningModel: "equalpower", distanceModel: "inverse", refDistance: 16, rolloffFactor: 1.5 });
-    panner.connect(this.filter);
-    const slap = c.createGain();
-    slap.gain.value = 0.35;
-    const src = c.createBufferSource();
-    src.buffer = this.noise;
-    src.loop = true;
-    const low = c.createBiquadFilter();
-    low.type = "lowpass";
-    low.frequency.value = 230;
-    src.connect(low).connect(slap).connect(panner);
-    const lfo = c.createOscillator();
-    lfo.type = "sawtooth";
-    lfo.frequency.value = base;
-    const depth = c.createGain();
-    depth.gain.value = -0.7;
-    lfo.connect(depth).connect(slap.gain);
-    const whine = c.createOscillator();
-    whine.type = "sawtooth";
-    whine.frequency.value = base * 34;
-    const band = c.createBiquadFilter();
-    band.type = "bandpass";
-    band.frequency.value = base * 68;
-    band.Q.value = 5;
-    const wg = c.createGain();
-    wg.gain.value = 0.05;
-    whine.connect(band).connect(wg).connect(panner);
-    src.start();
-    lfo.start();
-    whine.start();
-    return { panner, rate: lfo.frequency, pitch: whine.frequency, base };
-  }
-
   resume() {
     void this.ctx.resume();
   }
 
   setMuted(muted: boolean) {
     this.muted = muted;
-    this.master.gain.setTargetAtTime(muted ? 0 : 0.75, this.ctx.currentTime, 0.05);
+    this.master.gain.setTargetAtTime(muted ? 0 : this.volume, this.ctx.currentTime, 0.05);
+  }
+
+  /** Both 0..1. */
+  setVolumes(effects: number, music: number) {
+    this.volume = effects;
+    this.music.gain.value = music / Math.max(0.05, effects);
+    this.setMuted(this.muted);
   }
 
   /** `intensity` 0..1 brings in the combat pulse. */
-  update(position: Vector3, forward: Vector3, craft: { x: number; y: number; z: number }[], timeScale: number, intensity: number, fighting: boolean) {
+  update(timeScale: number, intensity: number, fighting: boolean) {
     const c = this.ctx;
     if (c.state !== "running") return;
     const now = c.currentTime;
-    const l = c.listener;
-    if (l.positionX) {
-      l.positionX.value = position.x;
-      l.positionY.value = position.y;
-      l.positionZ.value = position.z;
-      l.forwardX.value = forward.x;
-      l.forwardY.value = forward.y;
-      l.forwardZ.value = forward.z;
-    } else {
-      l.setPosition(position.x, position.y, position.z);
-      l.setOrientation(forward.x, forward.y, forward.z, 0, 1, 0);
-    }
     const slow = 0.45 + 0.55 * timeScale;
-    this.rotors.forEach((r, i) => {
-      r.panner.positionX.value = craft[i].x;
-      r.panner.positionY.value = craft[i].y;
-      r.panner.positionZ.value = craft[i].z;
-      r.rate.setTargetAtTime(r.base * slow, now, 0.08);
-      r.pitch.setTargetAtTime(r.base * 34 * slow, now, 0.08);
-    });
     this.filter.frequency.setTargetAtTime(500 + 17500 * timeScale ** 2, now, 0.06);
     this.rain.gain.setTargetAtTime(0.05 * slow, now, 0.1);
 
@@ -124,14 +76,14 @@ export class Sound {
     while (this.nextBeat < now + 0.1) {
       const t = Math.max(now, this.nextBeat);
       const s = this.step++ % 16;
-      if (s % 4 === 0) this.tone(t, 105, 38, 0.24, 0.3 + intensity * 0.12);
-      if (s % 2 === 0 || intensity > 0.4) this.tone(t, [41, 41, 49, 41, 55, 41, 49, 37][(s >> 1) % 8] * 2, 0, 0.13, 0.05 + intensity * 0.05, "sawtooth", 260 + intensity * 900);
+      if (s % 4 === 0) this.tone(t, 105, 38, 0.24, 0.3 + intensity * 0.12, "sine", 9000, this.music);
+      if (s % 2 === 0 || intensity > 0.4) this.tone(t, [41, 41, 49, 41, 55, 41, 49, 37][(s >> 1) % 8] * 2, 0, 0.13, 0.05 + intensity * 0.05, "sawtooth", 260 + intensity * 900, this.music);
       if (intensity > 0.25 && s % 4 === 2) this.hiss(t, 8000, 0.05, 0.05 + intensity * 0.04);
       this.nextBeat += 0.125 / slow;
     }
   }
 
-  private tone(t: number, from: number, to: number, length: number, gain: number, type: OscillatorType = "sine", cutoff = 9000) {
+  private tone(t: number, from: number, to: number, length: number, gain: number, type: OscillatorType = "sine", cutoff = 9000, out: AudioNode = this.filter) {
     const o = this.ctx.createOscillator();
     o.type = type;
     o.frequency.setValueAtTime(from, t);
@@ -141,7 +93,7 @@ export class Sound {
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(gain, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + length);
-    o.connect(f).connect(g).connect(this.filter);
+    o.connect(f).connect(g).connect(out);
     o.start(t);
     o.stop(t + length);
   }
@@ -162,7 +114,7 @@ export class Sound {
     s.stop(t + length);
   }
 
-  play(name: "swing" | "hit" | "heavy" | "clang" | "glass" | "shot" | "dodge" | "slow" | "land" | "hurt" | "finisher") {
+  play(name: "swing" | "hit" | "heavy" | "clang" | "glass" | "shot" | "dodge" | "slow" | "land" | "hurt" | "finisher" | "boom" | "block" | "counter" | "reload" | "ready" | "empty" | "jump" | "unlock") {
     if (this.ctx.state !== "running") return;
     const t = this.ctx.currentTime;
     switch (name) {
@@ -172,6 +124,14 @@ export class Sound {
       case "clang": this.tone(t, 420, 380, 0.4, 0.14, "square", 2400); this.tone(t, 677, 640, 0.3, 0.08, "square", 4000); return this.hiss(t, 700, 0.2, 0.5, "lowpass");
       case "glass": for (let i = 0; i < 7; i++) this.tone(t + i * 0.035 * Math.random() * 3, 2400 + Math.random() * 4200, 0, 0.12 + Math.random() * 0.25, 0.06, "triangle", 14000); return this.hiss(t, 5200, 0.4, 0.5, "highpass");
       case "shot": this.hiss(t, 3200, 0.16, 0.7, "lowpass", 300); return this.tone(t, 260, 50, 0.1, 0.4);
+      case "boom": this.hiss(t, 1800, 0.3, 0.9, "lowpass", 140); return this.tone(t, 170, 30, 0.26, 0.7);
+      case "block": this.hiss(t, 2600, 0.06, 0.35); return this.tone(t, 300, 170, 0.1, 0.35, "triangle", 1800);
+      case "counter": this.tone(t, 1250, 640, 0.35, 0.16, "triangle"); return this.tone(t, 190, 50, 0.3, 0.6);
+      case "reload": this.hiss(t, 2400, 0.04, 0.3); return this.hiss(t + 0.22, 1500, 0.05, 0.3);
+      case "ready": this.hiss(t, 3000, 0.05, 0.35); return this.tone(t, 900, 500, 0.05, 0.1, "square", 3000);
+      case "empty": return this.tone(t, 1400, 900, 0.03, 0.12, "square", 4000);
+      case "jump": return this.hiss(t, 420, 0.2, 0.25, "bandpass", 1300);
+      case "unlock": for (const [i, f] of [196, 294, 440].entries()) this.tone(t + i * 0.09, f, 0, 0.5, 0.14, "triangle"); return;
       case "dodge": this.hiss(t, 260, 0.5, 0.5, "bandpass", 1900); return this.hiss(t + 0.05, 2600, 0.34, 0.14, "bandpass", 700);
       case "slow": return this.tone(t, 320, 40, 0.8, 0.35);
       case "land": return this.tone(t, 110, 34, 0.25, 0.7);

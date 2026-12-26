@@ -5,7 +5,7 @@ import { ZeroProtocol } from "@/zero-protocol/zero-protocol";
 
 export const metadata: Metadata = {
   title: "Zero Protocol",
-  description: "A playable rooftop combat level: two gunships, bullet time and three waves of agents.",
+  description: "A rooftop action game for phones and desktop: martial arts, gunplay and bullet time across ten rounds.",
   alternates: { canonical: "/zero-protocol" },
 };
 
