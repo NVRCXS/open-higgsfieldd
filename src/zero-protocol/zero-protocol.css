@@ -1,0 +1,68 @@
+.zp { position: fixed; inset: 0; overflow: hidden; background: #070b0d; color: #eef4f1; --slow: 0; --hurt: 0;
+  font: 500 16px/1.4 "Avenir Next Condensed", "DIN Condensed", "Roboto Condensed", "Arial Narrow", Arial, sans-serif;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; touch-action: none; }
+.zp * { box-sizing: border-box; }
+.zp-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
+.zp button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; touch-action: none; }
+.zp button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+
+.zp-tint { position: absolute; inset: 0; pointer-events: none;
+  box-shadow: inset 0 0 22vmax rgba(0, 0, 0, .72);
+  background:
+    radial-gradient(ellipse at center, transparent 45%, rgba(190, 24, 12, calc(var(--hurt) * .75))),
+    radial-gradient(ellipse at center, transparent 35%, rgba(60, 255, 190, calc(var(--slow) * .2))); }
+.zp-bars::before, .zp-bars::after { content: ""; position: absolute; left: 0; right: 0; height: 9vh; background: #000; transition: transform .8s cubic-bezier(.6, 0, .2, 1); }
+.zp-bars::before { top: 0; transform: translateY(-101%); }
+.zp-bars::after { bottom: 0; transform: translateY(101%); }
+.zp[data-state="intro"] .zp-bars::before, .zp[data-state="intro"] .zp-bars::after { transform: none; }
+
+.zp-hud, .zp-tools, .zp-panel, .zp-skip { visibility: hidden; opacity: 0; transition: opacity .4s; }
+.zp[data-state="play"] :is(.zp-hud, .zp-tools), .zp[data-state="intro"] .zp-skip,
+.zp:is([data-state="title"], [data-state="paused"], [data-state="over"]) .zp-panel { visibility: visible; opacity: 1; }
+.zp-hud { position: absolute; inset: 0; pointer-events: none; }
+
+.zp-vitals { position: absolute; top: calc(14px + env(safe-area-inset-top)); left: calc(18px + env(safe-area-inset-left)); width: min(300px, 38vw); }
+.zp-meter { height: 9px; background: rgba(5, 9, 10, .65); transform: skewX(-24deg); overflow: hidden; }
+.zp-meter i { display: block; height: 100%; transform-origin: left; background: #eef4f1; transition: transform .15s; }
+.zp-meter.zp-health.low i { background: #ff4a32; }
+.zp-focus { height: 5px; margin-top: 5px; width: 72%; }
+.zp-focus i { background: #4dffc0; }
+.zp-wave { position: absolute; top: calc(40px + env(safe-area-inset-top)); left: calc(16px + env(safe-area-inset-left)); font-size: 15px; text-shadow: 0 1px 4px #000; }
+
+.zp-combo { position: absolute; right: calc(26px + env(safe-area-inset-right)); top: 17%; text-align: right; opacity: 0; transform: rotate(-5deg); transition: opacity .3s; text-shadow: 0 2px 14px rgba(0, 0, 0, .8); }
+.zp-combo.on { opacity: 1; }
+.zp-combo b { display: block; font-size: clamp(52px, 11vh, 104px); line-height: .85; font-weight: 800; font-variant-numeric: tabular-nums; transform-origin: right center; }
+.zp-combo span { font-size: 18px; }
+.zp-combo::after { content: ""; display: block; height: 3px; margin-top: 6px; background: currentColor; transform: scaleX(var(--left, 0)); transform-origin: right; }
+.zp-combo.ready { color: #4dffc0; }
+
+.zp-stick, .zp-pad { display: none; }
+.zp[data-touch] .zp-pad { display: grid; }
+.zp-stick { position: absolute; width: 116px; height: 116px; margin: -58px 0 0 -58px; border-radius: 50%; border: 1px solid rgba(238, 244, 241, .35); background: rgba(5, 9, 10, .25); }
+.zp-stick.on { display: block; }
+.zp-stick i { position: absolute; inset: 33px; border-radius: 50%; background: rgba(238, 244, 241, .55); }
+.zp-pad { position: absolute; right: calc(16px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); grid-template-columns: 74px 92px; gap: 10px; align-items: end; justify-items: end; }
+.zp .zp-pad button { width: 72px; height: 72px; border-radius: 50%; border: 1px solid rgba(238, 244, 241, .4); background: rgba(8, 14, 15, .5); pointer-events: auto; font-size: 15px; }
+.zp .zp-pad [data-act="attack"] { width: 92px; height: 92px; font-size: 19px; font-weight: 700; background: rgba(238, 244, 241, .2); }
+.zp .zp-pad [data-act="focus"] { color: #4dffc0; border-color: rgba(77, 255, 192, .5); }
+.zp .zp-pad button.down { background: rgba(238, 244, 241, .5); }
+
+.zp-tools { position: absolute; top: calc(6px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); display: flex; }
+.zp .zp-tools button { min-width: 44px; min-height: 44px; padding: 0 10px; font-size: 15px; text-shadow: 0 1px 4px #000; }
+.zp-line { position: absolute; left: 0; right: 0; bottom: 14vh; margin: 0 auto; padding: 0 20px; max-width: 36em; text-align: center; font-size: clamp(18px, 2.6vh, 25px); text-shadow: 0 1px 8px #000; opacity: 0; transition: opacity .35s; pointer-events: none; }
+.zp[data-touch][data-state="play"] .zp-line { bottom: auto; top: 24%; }
+.zp-line.on { opacity: 1; }
+.zp .zp-skip { position: absolute; right: calc(20px + env(safe-area-inset-right)); bottom: calc(1vh + env(safe-area-inset-bottom)); min-height: 44px; padding: 0 12px; font-size: 16px; }
+
+.zp-panel { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; overflow-y: auto; touch-action: pan-y;
+  padding: 24px calc(5vw + env(safe-area-inset-right)) calc(6vh + env(safe-area-inset-bottom)) calc(5vw + env(safe-area-inset-left));
+  background: linear-gradient(75deg, rgba(4, 8, 9, .88), rgba(4, 8, 9, .2) 62%, transparent); }
+.zp-panel h1 { margin: 0; font-size: clamp(46px, 13vmin, 136px); line-height: .84; font-weight: 800; letter-spacing: -.02em; max-width: 6em; }
+.zp-copy { margin: 18px 0 22px; max-width: 32em; font-size: 18px; text-shadow: 0 1px 6px #000; }
+.zp .zp-go { min-height: 52px; padding: 0 30px; background: #eef4f1; color: #070b0d; font-size: 20px; font-weight: 700; }
+.zp .zp-go:hover { background: #4dffc0; }
+.zp-keys { display: flex; flex-wrap: wrap; gap: 6px 26px; margin: 26px 0 0; font-size: 15px; }
+.zp-keys dt { color: #9db3ab; }
+.zp-keys dd { margin: 0; }
+@media (max-height: 480px) { .zp-copy { margin: 10px 0 12px; font-size: 16px; } .zp-keys { margin-top: 12px; gap: 2px 20px; font-size: 13px; } }
+@media (prefers-reduced-motion: reduce) { .zp *, .zp *::before, .zp *::after { transition: none !important; } }

@@ -124,6 +124,7 @@ OPEN_HIGGSFIELD_READ_WRITE_TOKEN=     # Vercel Blob read-write token
 | `pnpm dev` | Dev server on port 3000 |
 | `pnpm build` | Production build |
 | `pnpm start` | Serve the production build |
+| `pnpm test` | Zero Protocol flight and collision tests |
 | `pnpm brand` | Rebuild the icons and OG card in `public/` |
 
 ---
@@ -132,10 +133,13 @@ OPEN_HIGGSFIELD_READ_WRITE_TOKEN=     # Vercel Blob read-write token
 
 ```
 src/
-  app/          /  is the full-viewport studio and the only page
+  app/          /  is the full-viewport studio
+                /zero-protocol is a playable rooftop combat level
                 /api/blob issues upload tokens
                 base.css owns the document canvas
   generation/   generate requests, server actions, API mapping, catalog, stores
+  zero-protocol/
+                the game: flight, helicopters, city, rooftop, fighters, audio
   openhiggsfield/
                 the studio surface: composer, gallery, viewer, model picker,
                 settings, asset picker, selection bar — and openhiggsfield.css
