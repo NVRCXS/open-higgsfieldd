@@ -9,10 +9,21 @@ import "./zero-protocol.css";
 /* The interface is plain DOM over the canvas, owned by the game so the page
    that hosts it only has to provide an empty element. */
 
-const PAD: [Action, string][] = [
-  ["attack", "Strike"], ["heavy", "Heavy"], ["dodge", "Dodge"], ["jump", "Jump"], ["shoot", "Shoot"], ["block", "Block"],
-  ["focus", "Slow"], ["lock", "Lock"], ["swap", "Swap"], ["interact", "Resupply"], ["finisher", "Finish"],
+/** Button, label, and its icon on a 24-unit grid. */
+const PAD: [Action, string, string][] = [
+  ["attack", "Strike", "M5 11V7h3.5v3M8.5 7V5H12v5M12 6h3.5v4M15.5 7.5H19V14l-3 5H9l-4-4.5V11z"],
+  ["heavy", "Heavy", "M12 3v10M6.5 8.5 12 14l5.5-5.5M4 20h4l1.5-2.5M20 20h-4l-1.5-2.5"],
+  ["dodge", "Dodge", "M12 5l-7 7 7 7M20 5l-7 7 7 7"],
+  ["jump", "Jump", "M5 12l7-7 7 7M5 19l7-7 7 7"],
+  ["shoot", "Shoot", "M3 7h18v4h-8.5l-1 3.5H8L7 20H3.5L5 11H3z"],
+  ["block", "Block", "M12 3l8 3v6.5L12 21l-8-8.5V6z"],
+  ["focus", "Slow", "M5 3h14M5 21h14M7 3v4l10 10v4M17 3v4L7 17v4"],
+  ["lock", "Lock", "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M12 10v4M10 12h4"],
+  ["swap", "Swap", "M4 8h15l-4-4M20 16H5l4 4"],
+  ["interact", "Resupply", "M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8"],
+  ["finisher", "Finish", "M8 4h8l3 4v8l-3 4H8l-3-4V8zM19 3 5 21"],
 ];
+const icon = (path: string) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
 
 const TEMPLATE = `
 <canvas class="zp-canvas" tabindex="0" aria-label="Zero Protocol, a third-person rooftop combat game"></canvas>
@@ -25,16 +36,16 @@ const TEMPLATE = `
   <div class="zp-vitals">
     <div class="zp-meter zp-health" role="meter" aria-label="Health" aria-valuemin="0" aria-valuemax="100"><i></i></div>
     <div class="zp-meter zp-focus" role="meter" aria-label="Bullet time" aria-valuemin="0" aria-valuemax="100"><i></i></div>
-    <div class="zp-wave"></div>
+    <div class="zp-wave"><b></b><span></span></div>
   </div>
   <div class="zp-foe"><span></span><div class="zp-meter" role="meter" aria-label="Enemy health" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>
   <div class="zp-combo" aria-hidden="true"><b></b><span></span></div>
   <div class="zp-move" aria-hidden="true"></div>
   <button type="button" class="zp-ammo" data-act="reload" aria-label="Reload"><b></b><span></span></button>
   <div class="zp-stick" aria-hidden="true"><i></i></div>
-  <div class="zp-pad">${PAD.map(([a, label]) => `<button type="button" data-act="${a}">${label}</button>`).join("")}</div>
+  <div class="zp-pad">${PAD.map(([a, label, path]) => `<button type="button" data-act="${a}">${icon(path)}<span>${label}</span></button>`).join("")}</div>
 </div>
-<div class="zp-tools"><button type="button" data-ui="pause">Pause</button></div>
+<div class="zp-tools"><button type="button" data-ui="pause" aria-label="Pause">${icon("M5 4h5v16H5zM14 4h5v16h-5z")}</button></div>
 <div class="zp-card" role="status"><small></small><b></b><p></p></div>
 <p class="zp-line" role="status"></p>
 <div class="zp-panel" role="dialog" aria-label="Menu">
@@ -51,6 +62,17 @@ export interface MenuItem {
   ui: string;
   label: string;
 }
+
+const MOVEMENT: [string, string][] = [
+  ["Power slide", "Dodge while sprinting"],
+  ["Somersault", "Jump again in the air"],
+  ["Vault", "Run at anything waist high"],
+  ["Wall run", "Jump beside a tall wall, keep pushing"],
+  ["Wall kick", "Jump during a wall run"],
+  ["Spring", "Land on top of a machine"],
+  ["Rolling landing", "Fall far with speed"],
+  ["Circle", "Lock on, then move"],
+];
 
 const KEY_LABELS: [Action, string][] = [
   ["attack", "Strike"], ["heavy", "Heavy"], ["shoot", "Shoot"], ["block", "Block and counter"], ["dodge", "Dodge"], ["jump", "Jump"],
@@ -113,6 +135,11 @@ export class Hud {
     this.root.dataset.state = state;
   }
 
+  /** Clears the controls away while a finisher plays. */
+  finishing(on: boolean) {
+    if (this.changed("finishing", String(on))) this.root.toggleAttribute("data-finishing", on);
+  }
+
   touch() {
     this.root.dataset.touch = "";
   }
@@ -157,7 +184,15 @@ export class Hud {
     }
     const more = document.createElement("p");
     more.textContent = "Finish appears when an enemy is stunned or nearly beaten, and after every ten hits in a row. Which finisher you get depends on range, ammunition, what is behind them and how many are around you.";
-    this.el.page.replaceChildren(list, more);
+    const moves = document.createElement("dl");
+    moves.className = "zp-list";
+    for (const [name, how] of MOVEMENT) {
+      const row = document.createElement("div");
+      row.append(Object.assign(document.createElement("dt"), { textContent: name }), Object.assign(document.createElement("dd"), { textContent: how }));
+      moves.append(row);
+    }
+    const head = (text: string) => Object.assign(document.createElement("h2"), { textContent: text });
+    this.el.page.replaceChildren(head("Strings"), list, head("Movement"), moves, head("Finishers"), more);
   }
 
   /** Rebinding: choose an action, then press the key it should use. */
@@ -206,7 +241,7 @@ export class Hud {
       l.append(label, field);
       form.append(l);
     };
-    const choice = <K extends "quality" | "fps">(label: string, key: K, options: [Settings[K], string][]) => {
+    const choice = <K extends "quality" | "fps" | "finisherCamera">(label: string, key: K, options: [Settings[K], string][]) => {
       const select = document.createElement("select");
       for (const [value, text] of options) select.add(new Option(text, String(value), false, settings[key] === value));
       select.addEventListener("change", () => {
@@ -234,6 +269,7 @@ export class Hud {
     };
     choice("Graphics", "quality", [["auto", "Automatic"], ["low", "Low, older phones"], ["medium", "Medium"], ["high", "High"], ["ultra", "Ultra, newest phones"]]);
     choice("Frame rate", "fps", [[60, "60, smoothest"], [30, "30, saves battery"]]);
+    choice("Finisher camera", "finisherCamera", [["cinematic", "Cinematic"], ["still", "Stay behind me"]]);
     slider("Sound effects", "effects", 0, 1);
     slider("Music", "music", 0, 1);
     slider("Look speed", "look", 0.4, 2);
@@ -309,7 +345,7 @@ export class Hud {
   }
 
   roundCard(round: number) {
-    this.card(`Round ${round}`, LADDER[round - 1].title, LADDER[round - 1].gains, 4.2);
+    this.card(String(round), LADDER[round - 1].title, LADDER[round - 1].gains, 4.2);
   }
 
   /** Names the combo or finisher that just landed. */
@@ -319,7 +355,7 @@ export class Hud {
     el.classList.toggle("big", big);
     el.getAnimations().forEach((a) => a.cancel());
     el.animate(
-      [{ opacity: 0, transform: "translateX(24px)" }, { opacity: 1, transform: "none", offset: 0.12 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }],
+      [{ opacity: 1, transform: "translateX(-40px)" }, { opacity: 1, transform: "none", offset: 0.08 }, { opacity: 1, offset: 0.82 }, { opacity: 0 }],
       { duration: big ? 2000 : 1100, easing: "ease-out" },
     );
   }
@@ -392,7 +428,11 @@ export class Hud {
       }
     }
     if (combo > 1) el.combo.style.setProperty("--left", comboLeft.toFixed(2));
-    if (this.changed(el.wave, wave)) el.wave.textContent = wave;
+    if (this.changed(el.wave, wave)) {
+      const cut = wave.indexOf(" ");
+      el.wave.firstElementChild!.textContent = wave.slice(0, cut);
+      el.wave.lastElementChild!.textContent = wave.slice(cut + 1);
+    }
     /* Restyling a full-screen gradient is not free: only when it changed. */
     if (!this.changed("tint", `${slow.toFixed(1)} ${hurt.toFixed(1)}`)) return;
     this.root.style.setProperty("--slow", slow.toFixed(1));

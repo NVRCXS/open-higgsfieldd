@@ -7,7 +7,7 @@ import { box, clamp01, glowSprite, merge, part, radialTexture, solidMaterial } f
    the ones behind the camera. */
 
 export const STREET = -260;
-const FOG = new THREE.Color(0x0b1519);
+const FOG = new THREE.Color(0x10141a);
 
 /** Uniform objects shared by every custom material; writing one updates all. */
 export interface Weather {
@@ -59,16 +59,18 @@ const TOWER_FRAGMENT = /* glsl */ `
       win = mix(win, 0.4, far);
       float h = hash(cell + seed);
       float floorLit = step(0.86, hash(vec2(cell.y, seed + 4.0)));
-      float lit = max(step(0.66, h), floorLit * 0.8);
+      /* Most of the city is asleep, whole floors at a time. */
+      float awake = step(0.42, hash(vec2(floor(cell.y / 5.0), seed + 9.0)));
+      float lit = max(step(0.74, h) * (0.25 + 0.75 * awake), floorLit * 0.8);
       lit *= 0.35 + 0.65 * hash(cell * 1.7 + seed + 2.0);
-      vec3 warm = vec3(1.0, 0.74, 0.42); vec3 cool = vec3(0.52, 0.9, 0.88);
-      vec3 pane = mix(warm, cool, step(0.45, hash(cell.yy * 0.37 + seed)));
-      pane = mix(pane, vTint.rgb, step(0.93, h));
+      vec3 warm = vec3(1.0, 0.74, 0.42); vec3 cool = vec3(0.66, 0.78, 0.86);
+      vec3 pane = mix(warm, cool, step(0.66, hash(cell.yy * 0.37 + seed)));
+      pane = mix(pane, vTint.rgb, step(0.985, h));
       col += pane * win * lit * 0.62;
       float edge = width * 0.5 - abs(u);
-      float strip = smoothstep(0.7 + aa.x * pitch.x, 0.3, edge) * step(0.74, fract(vTint.a * 7.3));
+      float strip = smoothstep(0.7 + aa.x * pitch.x, 0.3, edge) * step(0.93, fract(vTint.a * 7.3));
       col += vTint.rgb * strip * (0.9 + 0.25 * sin(uTime * 1.5 + vTint.a * 40.0 + vLocal.y * 0.05));
-      col += vTint.rgb * smoothstep(1.6, 0.0, vSize.y * 0.5 - vLocal.y) * step(0.7, fract(vTint.a * 13.7)) * 0.8;
+      col += vTint.rgb * smoothstep(1.6, 0.0, vSize.y * 0.5 - vLocal.y) * step(0.88, fract(vTint.a * 13.7)) * 0.6;
     } else {
       col += vTint.rgb * 0.02;
     }
@@ -76,7 +78,7 @@ const TOWER_FRAGMENT = /* glsl */ `
     float d = distance(vW, cameraPosition);
     float haze = 1.0 - exp(-d * d * 0.0000030);
     float low = smoothstep(20.0, -240.0, vW.y);
-    vec3 fog = uFog * (1.0 + uFlash * 5.0) + vec3(0.050, 0.085, 0.070) * low;
+    vec3 fog = uFog * (1.0 + uFlash * 5.0) + vec3(0.088, 0.066, 0.046) * low;
     gl_FragColor = vec4(mix(col, fog, clamp(haze + low * 0.32, 0.0, 0.94)), 1.0);
     ${OUTPUT}
   }`;
@@ -92,7 +94,7 @@ const SKY_FRAGMENT = /* glsl */ `
     float up = max(d.y, 0.0);
     vec2 uv = d.xz / (up + 0.22) * 1.6 + uTime * vec2(0.012, 0.006);
     float c = noise(uv) * 0.55 + noise(uv * 2.3 + 7.0) * 0.3 + noise(uv * 5.1) * 0.15;
-    vec3 glow = mix(vec3(0.075, 0.125, 0.105), vec3(0.13, 0.085, 0.075), 0.5 + 0.5 * sin(atan(d.x, d.z) * 2.0 + 0.8));
+    vec3 glow = mix(vec3(0.085, 0.092, 0.105), vec3(0.17, 0.105, 0.062), 0.5 + 0.5 * sin(atan(d.x, d.z) * 2.0 + 0.8));
     vec3 col = mix(uFog, vec3(0.008, 0.013, 0.018), smoothstep(0.0, 0.6, up));
     col += glow * exp(-up * 7.0) * 1.1;
     col += vec3(0.017, 0.026, 0.028) * smoothstep(0.35, 0.85, c);
@@ -117,12 +119,13 @@ const STREET_FRAGMENT = /* glsl */ `
     vec3 col = vec3(0.012, 0.02, 0.02);
     col += mix(vec3(1.0, 0.72, 0.4), vec3(1.0, 0.16, 0.1), step(0.0, g.x)) * a;
     col += mix(vec3(1.0, 0.72, 0.4), vec3(1.0, 0.16, 0.1), step(0.0, g.y)) * b;
-    gl_FragColor = vec4(mix(col, uFog + vec3(0.03, 0.06, 0.05), 0.35 + smoothstep(200.0, 800.0, length(vP)) * 0.6), 1.0);
+    gl_FragColor = vec4(mix(col, uFog + vec3(0.07, 0.05, 0.035), 0.35 + smoothstep(200.0, 800.0, length(vP)) * 0.6), 1.0);
     ${OUTPUT}
   }`;
 
 const SIGNS = ["KAIROS", "零", "NOVA 9", "HELIX", "夜市", "ORBITAL", "SABLE", "電脳"];
-const NEON = [0x35ffc0, 0xff4a3a, 0xffb347, 0x43c6ff, 0xf05cff, 0x9dff5c];
+/** Signs and lit edges: sodium, tungsten, moonlight, and one red. */
+const SIGNAGE = [0xffb466, 0xf3e6d0, 0xffb466, 0xc4d6e2, 0xff4a1c, 0xf3e6d0];
 
 function signMesh(random: () => number) {
   const canvas = document.createElement("canvas");
@@ -131,18 +134,25 @@ function signMesh(random: () => number) {
   const ctx = canvas.getContext("2d")!;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  SIGNS.forEach((text, i) => {
-    const color = `#${NEON[i % NEON.length].toString(16).padStart(6, "0")}`;
+  const draw = () => SIGNS.forEach((text, i) => {
+    const color = `#${SIGNAGE[i % SIGNAGE.length].toString(16).padStart(6, "0")}`;
     const y = i * 128 + 64;
     ctx.shadowColor = color;
-    ctx.shadowBlur = 22;
+    ctx.shadowBlur = 14;
     ctx.strokeStyle = ctx.fillStyle = color;
     ctx.lineWidth = 5;
-    ctx.strokeRect(18, y - 50, 988, 100);
-    ctx.font = "800 80px 'Avenir Next Condensed','Arial Narrow',Arial,sans-serif";
+    if (i % 2) ctx.fillRect(18, y + 48, 988, 6);
+    ctx.font = "800 96px 'Big Shoulders','Arial Narrow',Arial,sans-serif";
     ctx.fillText(text, 512, y + 6, 940);
   });
+  draw();
   const map = new THREE.CanvasTexture(canvas);
+  /* The sign face arrives a moment after the first frame. */
+  void document.fonts.load("800 96px 'Big Shoulders'").then(() => {
+    ctx.clearRect(0, 0, 1024, 1024);
+    draw();
+    map.needsUpdate = true;
+  }, () => {});
   map.colorSpace = THREE.SRGBColorSpace;
   const position: number[] = [];
   const uv: number[] = [];
@@ -214,7 +224,7 @@ export class City {
     const sectors: { matrix: THREE.Matrix4; tint: number[] }[][] = Array.from({ length: SECTORS }, () => []);
     const add = (x: number, z: number, w: number, d: number, top: number) => {
       const h = top - STREET;
-      const c = new THREE.Color(NEON[Math.floor(random() * NEON.length)]);
+      const c = new THREE.Color(SIGNAGE[Math.floor(random() * SIGNAGE.length)]);
       const sector = Math.floor(((Math.atan2(z, x) + Math.PI) / (Math.PI * 2)) * SECTORS) % SECTORS;
       sectors[sector].push({
         matrix: new THREE.Matrix4().compose(new THREE.Vector3(x, STREET + h / 2, z), new THREE.Quaternion(), new THREE.Vector3(w, h, d)),
@@ -248,7 +258,7 @@ export class City {
 
     /* The skyscraper under the roof. */
     const hostBox = towerBox.clone();
-    hostBox.setAttribute("tint", new THREE.InstancedBufferAttribute(new Float32Array([0.21, 1, 0.75, 0.78]), 4));
+    hostBox.setAttribute("tint", new THREE.InstancedBufferAttribute(new Float32Array([1, 0.9, 0.76, 0.78]), 4));
     const host = new THREE.InstancedMesh(hostBox, material, 1);
     const hostHeight = -1.2 - STREET;
     host.setMatrixAt(0, new THREE.Matrix4().compose(new THREE.Vector3(0, STREET + hostHeight / 2, 0), new THREE.Quaternion(), new THREE.Vector3(59, hostHeight, 59)));
@@ -257,8 +267,8 @@ export class City {
       merge([
         part(box(62, 1.1, 62), 0x11161a, { pos: [0, -0.62, 0] }),
         ...[-1, 1].flatMap((s) => [
-          part(box(62.1, 0.16, 0.1), 0x35ffc0, { pos: [0, -0.8, s * 31], glow: 3 }),
-          part(box(0.1, 0.16, 62.1), 0x35ffc0, { pos: [s * 31, -0.8, 0], glow: 3 }),
+          part(box(62.1, 0.16, 0.1), 0xdfe6ea, { pos: [0, -0.8, s * 31], glow: 1.4 }),
+          part(box(0.1, 0.16, 62.1), 0xdfe6ea, { pos: [s * 31, -0.8, 0], glow: 1.4 }),
         ]),
       ]),
       solidMaterial(),

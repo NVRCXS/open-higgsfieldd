@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 
 import { circleBox, firstHit, GLASS_BREAK_SPEED, ROOF_HALF, segmentBox, STATICS } from "./arena";
-import type { Contact } from "./arena";
+import type { Box, Contact } from "./arena";
 import { Sound } from "./audio";
 import { City, createWeather } from "./city";
 import { Effects, Ribbon } from "./effects";
@@ -20,7 +20,7 @@ import type { Context, Move, MoveName } from "./moves";
 import { angleTo, box, clamp01, cyl, damp, glowLevel, glowSprite, merge, part, radialTexture, smooth, solidMaterial } from "./parts";
 import { Rooftop } from "./rooftop";
 import type { Prop } from "./rooftop";
-import { BOSS_NAME, bossPhase, can, chooseFinisher, difficulty, GUARDS, HERO_NAME, LADDER, ROUNDS, together } from "./rounds";
+import { BOSS_NAME, bossPhase, can, chooseFinisher, difficulty, GUARDS, LADDER, ROUNDS, together } from "./rounds";
 import type { EnemyRole, FinisherKind } from "./rounds";
 import { DEFAULTS, guessQuality, loadProgress, loadSettings, PRESETS, saveProgress, saveSettings } from "./settings";
 import type { Preset } from "./settings";
@@ -75,14 +75,18 @@ interface Dodge {
   flip: number;
   roll: number;
 }
-const DODGES = {
+const DODGES: Record<"back" | "left" | "right" | "forward" | "wall" | "air" | "slide" | "land", Dodge> = {
   back: { clip: "backflip", length: 0.58, speed: 8.5, hop: 1.1, flip: -1, roll: 0 },
   left: { clip: "aerial", length: 0.52, speed: 9, hop: 0.75, flip: 0, roll: -1 },
   right: { clip: "aerial", length: 0.52, speed: 9, hop: 0.75, flip: 0, roll: 1 },
   forward: { clip: "roll", length: 0.48, speed: 11, hop: -0.42, flip: 1, roll: 0 },
   wall: { clip: "backflip", length: 0.8, speed: 9.5, hop: 2.3, flip: -1, roll: 0 },
   air: { clip: "aerial", length: 0.44, speed: 12, hop: 0.3, flip: 1, roll: 0 },
-} satisfies Record<string, Dodge>;
+  /** Out of a sprint: feet first, under the swing, through their legs. */
+  slide: { clip: "powerSlide", length: 0.72, speed: 12.5, hop: 0, flip: 0, roll: 0 },
+  /** A long fall turned into speed. */
+  land: { clip: "roll", length: 0.42, speed: 8.5, hop: -0.42, flip: 1, roll: 0 },
+};
 
 const LIMBS = ["foreL", "foreR", "shinL", "shinR"] as const;
 
@@ -94,9 +98,13 @@ const BULLETS = 44;
 const PLAYER_START = { x: 0, z: 13, yaw: Math.PI };
 const SUPPLY: [number, number][] = [[-6.6, 23.2], [22.4, -11.5]];
 
+/** What a slide does to a pair of legs. */
+const TRIP: Move = { clip: "slide", hits: [0], cancel: 0, damage: 9, knock: 5, lift: 3, reach: 1, heavy: true };
+
+const SPRAY = 0xb7c4ca;
 const HIT = 0xffe2b0;
 const SPARK = 0xffa648;
-const MINT = 0x6dffd0;
+const PULSE = 0xffe9cf;
 
 interface Bullet {
   mesh: THREE.Mesh;
@@ -195,6 +203,16 @@ export class Game {
   private recent: MoveName[] = [];
   private pvy = 0;
   private falling = false;
+  /** Jumps used since the ground; the second one is a somersault. */
+  private jumps = 0;
+  private airFlip = 0;
+  private skid = 0;
+  /** Already knocked over by the slide in progress. */
+  private tripped = new Set<Enemy>();
+  private vault: { t: number; length: number; x: number; z: number; tx: number; tz: number; h: number } | null = null;
+  private wall: { box: Box; nx: number; nz: number; dir: number; t: number } | null = null;
+  /** The last wall run along, spent until you touch down or take another. */
+  private wallSpent: Box | null = null;
   private sinceDodge = 9;
   private run = 0;
   private rush = 0;
@@ -244,10 +262,13 @@ export class Game {
   private camPitch = 0.2;
   private lookIdle = 9;
   private drama = 0;
+  /** 0 in play, 1 when a finisher owns the framing; eased both ways. */
   private cine = 0;
-  private cineLength = 1;
-  private cineSide = 1;
   private cineReach = 4;
+  /** The one bearing a finisher is filmed from. */
+  private shot = 0;
+  /** Turning speed of the camera, so it starts and stops softly. */
+  private camTurn = 0;
   private shake = 0;
   private boom = 5;
   private aiming = 0;
@@ -286,12 +307,12 @@ export class Game {
     pmrem.dispose();
 
     /* Cheap unshadowed fill and rims; only the two floodlights cast shadows. */
-    const rimGreen = new THREE.DirectionalLight(0x7dffc9, 1.5);
-    rimGreen.position.set(-8, 5, -6);
+    const rimCold = new THREE.DirectionalLight(0xa8c4dc, 1.45);
+    rimCold.position.set(-8, 5, -6);
     const rimWarm = new THREE.DirectionalLight(0xffb070, 0.95);
     rimWarm.position.set(9, 4, 5);
     this.storm.position.set(-20, 60, -40);
-    this.scene.add(new THREE.HemisphereLight(0x7f9fa6, 0x141a18, 0.95), rimGreen, rimWarm, this.storm);
+    this.scene.add(new THREE.HemisphereLight(0x8494a2, 0x1a1613, 0.95), rimCold, rimWarm, this.storm);
     this.scene.add(this.city.group, this.roof.group, this.fx.group, this.player.root);
     const ribbon = Ribbon.material();
     this.ribbons = LIMBS.map(() => new Ribbon(ribbon));
@@ -308,7 +329,7 @@ export class Game {
       if (role === "gunner") body.arm("pistol");
       const mark = glowSprite(dot, 0xff3a20, 0.55);
       mark.material.depthTest = false;
-      const bar = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xff8a3c, depthTest: false, transparent: true, opacity: 0.9, fog: false }));
+      const bar = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xe9e3d8, depthTest: false, transparent: true, opacity: 0.9, fog: false }));
       const laser = new THREE.Mesh(
         laserGeometry,
         new THREE.MeshBasicMaterial({ color: 0xff3020, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
@@ -321,7 +342,7 @@ export class Game {
       });
     }
     const tracer = (color: number) => new THREE.MeshBasicMaterial({ color, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false });
-    const [theirs, mine] = [tracer(0xffa070), tracer(0xc8ffe9)];
+    const [theirs, mine] = [tracer(0xff6a3c), tracer(0xfff0d8)];
     /* The tail trails behind the round, so slow motion shows a streak. */
     const streak = merge([part(box(0.045, 0.045, 0.35), 0xffffff), part(box(0.02, 0.02, 2.2), 0xffffff, { pos: [0, 0, -1.2] })]);
     for (let i = 0; i < BULLETS; i++) {
@@ -331,8 +352,8 @@ export class Game {
       this.bullets.push({ mesh, v: new THREE.Vector3(), life: 0, mine: i % 3 > 0, damage: 0, knock: 0, near: false });
     }
     const crate = solidMaterial();
-    const locker = merge([part(box(1.1, 0.75, 0.6), 0x22302f, { pos: [0, 0.4, 0], rough: 0.4 }), part(box(1.16, 0.08, 0.66), 0x0f1516, { pos: [0, 0.78, 0] })]);
-    const lit = merge([part(box(0.8, 0.07, 0.62), MINT, { pos: [0, 0.55, 0], glow: 2.4 }), part(cyl(0.14, 0.14, 0.02, 14), MINT, { pos: [0, 0.83, 0], glow: 2.4 })]);
+    const locker = merge([part(box(1.1, 0.75, 0.6), 0x26282a, { pos: [0, 0.4, 0], rough: 0.4 }), part(box(1.16, 0.08, 0.66), 0x0f1516, { pos: [0, 0.78, 0] })]);
+    const lit = merge([part(box(0.8, 0.07, 0.62), PULSE, { pos: [0, 0.55, 0], glow: 2.4 }), part(cyl(0.14, 0.14, 0.02, 14), PULSE, { pos: [0, 0.83, 0], glow: 2.4 })]);
     for (const [x, z] of SUPPLY) {
       const body = new THREE.Mesh(locker, crate);
       const light = new THREE.Mesh(lit, crate);
@@ -416,7 +437,7 @@ export class Game {
     const { round, best, won } = this.progress;
     this.hud.menu(
       "Zero Protocol",
-      `${HERO_NAME} against ${BOSS_NAME}, ten rounds up, on the roof of Kairos Tower.${best ? ` Best combo: ${best} hits.` : ""}${won ? " You have beaten the tower." : ""}`,
+      `Ten rounds on the roof of Kairos Tower. ${BOSS_NAME} is waiting in the last one.${best ? ` Best combo: ${best} hits.` : ""}${won ? " You have beaten the tower." : ""}`,
       [
         ...(round > 1 ? [{ ui: "continue", label: `Continue, round ${round}` }] : []),
         { ui: "new", label: round > 1 ? "New game" : "Start game" },
@@ -521,8 +542,8 @@ export class Game {
   private reset(round: number) {
     Object.assign(this, {
       hp: 100, focus: 50, bulletTime: false, pvx: 0, pvz: 0, move: null, path: "", pvy: 0, run: 0, rush: 0, sinceDodge: 9, chainTimer: 0, buffered: null, dodge: 0, hurtLock: 0,
-      combo: 0, comboTimer: 0, best: 0, hurt: 0, slowFor: 0, hitStop: 0, cine: 0, drama: 0, roundGap: 0, waiting: [], nextIn: 0, arrivals: 0, entrance: 0, camYaw: Math.PI, camPitch: 0.2, target: null, locked: null,
-      exec: null, lastFinisher: null, chainFinish: 0, counterFor: 0, blocking: false, drawn: 0, sinceShot: 9, wantShot: 0, falling: false, round, arsenal: new Arsenal(), style: { gun: 0, fist: 0 },
+      combo: 0, comboTimer: 0, best: 0, hurt: 0, slowFor: 0, hitStop: 0, cine: 0, camTurn: 0, drama: 0, roundGap: 0, waiting: [], nextIn: 0, arrivals: 0, entrance: 0, camYaw: Math.PI, camPitch: 0.2, target: null, locked: null,
+      exec: null, lastFinisher: null, chainFinish: 0, counterFor: 0, blocking: false, drawn: 0, sinceShot: 9, wantShot: 0, falling: false, jumps: 0, airFlip: 0, skid: 0, vault: null, wall: null, wallSpent: null, round, arsenal: new Arsenal(), style: { gun: 0, fist: 0 },
     });
     Object.assign(this.player, { x: PLAYER_START.x, y: 0, z: PLAYER_START.z, yaw: PLAYER_START.yaw, tip: 0, spin: 0, flip: 0, roll: 0, stance: 0, aim: "none" });
     this.player.play(null);
@@ -720,9 +741,10 @@ export class Game {
   private stepHud() {
     const { hud } = this;
     const left = this.enemies.filter((e) => this.alive(e)).length + this.waiting.length;
-    hud.update(this.hp, this.focus, this.combo, clamp01(this.comboTimer / COMBO_WINDOW), `Round ${this.round} of ${ROUNDS}, ${left} left`, clamp01((1 - this.timeScale) * 1.3), this.hurt);
+    hud.update(this.hp, this.focus, this.combo, clamp01(this.comboTimer / COMBO_WINDOW), `${left} left, round ${this.round} of ${ROUNDS}`, clamp01((1 - this.timeScale) * 1.3), this.hurt);
     const { weapon, magazine, reserve, reloading } = this.arsenal;
     hud.ammo(weapon.label, magazine, reserve, reloading > 0);
+    hud.finishing(!!this.exec);
     this.offer = this.exec || this.entrance > 0 ? null : this.seekFinisher();
     hud.offer({ finisher: !!this.offer, interact: !!this.supplyNear(), swap: this.arsenal.available(this.round).length > 1 });
 
@@ -846,7 +868,9 @@ export class Game {
     if (this.locked && !this.alive(this.locked)) this.locked = this.nextTarget(1);
     if (this.arsenal.step(dt)) this.sound?.play("ready");
 
+    p.gaze = null;
     if (this.exec) {
+      this.vault = this.wall = null;
       this.stepExecution(this.exec, dt);
       return p.animate(dt, 0, 0, this.gust);
     }
@@ -857,6 +881,11 @@ export class Game {
     const wx = playing ? sin * m.y - cos * m.x : 0;
     const wz = playing ? cos * m.y + sin * m.x : 0;
     const wish = Math.hypot(wx, wz);
+
+    if (this.vault) return this.stepVault(this.vault, dt);
+    if (this.wall) return this.stepWall(this.wall, wx, wz, wish, dt);
+    const watch = this.locked ?? this.pick(0, 0, 8);
+    if (watch) p.gaze = Math.atan2(watch.body.x - p.x, watch.body.z - p.z);
 
     this.stepGuns(dt, playing);
     const cancel = this.move ? this.move.cancel * (can("overdrive", this.round) && this.combo >= 15 ? 0.85 : 1) : 0;
@@ -885,25 +914,55 @@ export class Game {
       p.roll = this.dodge > 0 ? d.roll * turn : 0;
       p.y = this.dodgeBase * (1 - u * u) + Math.sin(u * Math.PI) * d.hop;
       this.pvy = 0;
+      if (d === DODGES.slide) this.slideThrough();
       if (this.dodge === 0) {
         p.y = 0;
-        this.fx.burst(tmp.set(p.x, 0.08, p.z), 12, 3.4, 0x9fc9c4, 0.045);
+        this.jumps = 0;
+        this.wallSpent = null;
+        this.fx.burst(tmp.set(p.x, 0.08, p.z), 12, 3.4, SPRAY, 0.045);
       }
     } else if (this.move) {
       this.stepMove(this.move, dt);
     } else {
-      const sprinting = wish > 0.85 && this.hurtLock <= 0 && !guard && this.drawn <= 0;
+      const lock = this.locked;
+      const toLock = lock ? Math.atan2(lock.body.x - p.x, lock.body.z - p.z) : 0;
+      /* Locked on you circle, eyes front, unless you are clearly leaving or closing a gap. */
+      const circling = lock && wish > 0.1 && !this.input.held("sprint") && Math.abs(angleTo(toLock, Math.atan2(wx, wz))) < 2.2 && Math.hypot(lock.body.x - p.x, lock.body.z - p.z) < 7;
+      const sprinting = wish > 0.85 && this.hurtLock <= 0 && !guard && this.drawn <= 0 && !circling;
       this.run = sprinting ? this.run + dt * (this.input.held("sprint") ? 3 : 1) : 0;
-      const speed = this.hurtLock > 0 ? 0 : guard ? 2 : this.drawn > 0 ? 4.8 : 6.4 + smooth(0.5, 1.1, this.run) * 2.4;
-      const k = damp(p.y > 0 ? 4 : 11, dt);
-      this.pvx += (wx * speed - this.pvx) * k;
-      this.pvz += (wz * speed - this.pvz) * k;
-      const facing = guard || this.drawn > 0 ? null : wish > 0.1 && this.hurtLock <= 0;
-      if (facing) p.yaw += angleTo(p.yaw, Math.atan2(wx, wz)) * damp(13, dt);
-      else if (playing && this.drawn <= 0) {
-        const near = this.locked ?? this.pick(0, 0, 7);
-        if (near) p.yaw += angleTo(p.yaw, Math.atan2(near.body.x - p.x, near.body.z - p.z)) * damp(guard ? 14 : 5, dt);
+      const fast = smooth(0.5, 1.1, this.run);
+      const speed = this.hurtLock > 0 ? 0 : guard ? 2 : this.drawn > 0 ? 4.8 : circling ? 5.2 : 6.2 + fast * 3;
+      const going = Math.hypot(this.pvx, this.pvz);
+      const heading = Math.atan2(wx, wz);
+      /* Reversing at speed plants a foot and skids before it drives off. */
+      if (this.skid <= 0 && p.y <= 0 && going > 7.4 && wish > 0.5 && Math.abs(angleTo(Math.atan2(this.pvx, this.pvz), heading)) > 2) {
+        this.skid = 0.24;
+        this.run = 0;
+        p.play("skid");
+        this.sound?.play("land");
+        this.fx.burst(tmp.set(p.x, 0.06, p.z), 22, 4.6, SPRAY, 0.05, tmp2.set(this.pvx / going, 0.3, this.pvz / going));
       }
+      this.skid -= dt;
+      /* Weight: quick off the mark, wide in a sprint, a step to stop. */
+      const k = damp(p.y > 0 ? 3.5 : this.skid > 0 ? 9 : wish > 0.1 ? 12 - fast * 5.5 : 9, dt);
+      const drive = this.skid > 0 ? 0 : speed;
+      this.pvx += (wx * drive - this.pvx) * k;
+      this.pvz += (wz * drive - this.pvz) * k;
+      if (guard || this.drawn > 0) {
+        const near = guard ? (lock ?? this.pick(0, 0, 7)) : null;
+        if (near) p.yaw += angleTo(p.yaw, Math.atan2(near.body.x - p.x, near.body.z - p.z)) * damp(14, dt);
+      } else if (circling) p.yaw += angleTo(p.yaw, toLock) * damp(12, dt);
+      else if (wish > 0.1 && this.hurtLock <= 0) p.yaw += angleTo(p.yaw, heading) * damp(13 - fast * 5, dt);
+      else if (playing) {
+        const near = lock ?? this.pick(0, 0, 7);
+        if (near) p.yaw += angleTo(p.yaw, Math.atan2(near.body.x - p.x, near.body.z - p.z)) * damp(5, dt);
+      }
+      if (this.airFlip > 0) {
+        this.airFlip = Math.max(0, this.airFlip - dt);
+        p.flip = this.airFlip > 0 ? smooth(0.46, 0.04, this.airFlip) * Math.PI * 2 : 0;
+      }
+      if (p.y <= 0 && wish > 0.6 && going > 4.6 && this.skid <= 0 && !guard) this.tryVault(going);
+      else if (p.y > 0.25 && wish > 0.5 && going > 3.2) this.tryWallRun(wx, wz);
       p.spin += angleTo(p.spin, 0) * damp(16, dt);
     }
 
@@ -911,7 +970,7 @@ export class Game {
 
     p.x += this.pvx * dt;
     p.z += this.pvz * dt;
-    if (p.y < 1.6) this.collide(p, 0.36);
+    this.collide(p, 0.36, p.y);
     this.contain(p);
 
     const fs = Math.sin(p.yaw);
@@ -966,7 +1025,7 @@ export class Game {
     else if (this.focus > 12) {
       this.bulletTime = true;
       this.sound?.play("slow");
-      this.fx.ring(tmp.set(this.player.x, 0.06, this.player.z), 7, 0x8fd0ff, 0.7);
+      this.fx.ring(tmp.set(this.player.x, 0.06, this.player.z), 7, 0xdfe8ee, 0.7);
     }
   }
 
@@ -1046,15 +1105,142 @@ export class Game {
 
   private jump() {
     const p = this.player;
-    if (p.y > 0.05) return;
+    const second = p.y > 0.05;
+    if (second && this.jumps >= 2) return;
+    this.jumps = second ? 2 : 1;
     this.move = null;
     p.spin = p.flip = p.roll = 0;
-    p.y = 0.02;
-    this.pvy = 8.6;
+    p.y = Math.max(p.y, 0.02);
+    this.pvy = second ? 8 : 8.6;
     this.falling = true;
-    p.play("jump");
+    if (second) this.somersault();
+    else p.play("jump");
     this.sound?.play("jump");
-    this.fx.burst(tmp.set(p.x, 0.08, p.z), 10, 2.8, 0x9fc9c4, 0.045);
+    this.fx.burst(tmp.set(p.x, p.y + 0.06, p.z), 10, 2.8, SPRAY, 0.045);
+    if (second) this.fx.ring(tmp.set(p.x, p.y, p.z), 1.3, SPRAY, 0.3);
+  }
+
+  private somersault() {
+    this.airFlip = 0.46;
+    this.player.play("tuck");
+    this.fx.wind(tmp.set(this.player.x, this.player.y + 1, this.player.z), Math.sin(this.player.yaw), Math.cos(this.player.yaw), 10, 2.6);
+  }
+
+  /** Low machinery and glass in your path: a hand down and over, at full speed. */
+  private tryVault(going: number) {
+    const p = this.player;
+    const dx = this.pvx / going;
+    const dz = this.pvz / going;
+    const inside = Math.max(Math.abs(p.x + dx * 3), Math.abs(p.z + dz * 3)) < ROOF_HALF - 1;
+    if (!inside) return;
+    const low = [...STATICS.filter((b) => b.h < 2), ...this.roof.panels.filter((g) => !g.broken)];
+    const box = low.find((b) => circleBox(p.x + dx * 0.75, p.z + dz * 0.75, 0.4, b));
+    if (!box) return;
+    let d = 0.9;
+    while (d < 4.6 && circleBox(p.x + dx * d, p.z + dz * d, 0.42, box)) d += 0.15;
+    const tx = p.x + dx * d;
+    const tz = p.z + dz * d;
+    /* Too long to clear, or something solid on the far side. */
+    if (d >= 4.6 || STATICS.some((b) => circleBox(tx, tz, 0.4, b))) return;
+    this.vault = { t: 0, length: Math.max(0.36, d / (going + 1)), x: p.x, z: p.z, tx, tz, h: box.h };
+    p.yaw = Math.atan2(dx, dz);
+    p.play("vault");
+    this.sound?.play("swing");
+    this.fx.wind(tmp.set(p.x, 1, p.z), dx, dz, 10, 3);
+  }
+
+  private stepVault(v: NonNullable<Game["vault"]>, dt: number) {
+    const p = this.player;
+    v.t += dt;
+    const u = clamp01(v.t / v.length);
+    p.x = v.x + (v.tx - v.x) * u;
+    p.z = v.z + (v.tz - v.z) * u;
+    p.y = Math.sin(u * Math.PI) * Math.max(0.55, v.h - 0.55);
+    p.roll = Math.sin(u * Math.PI) * -0.42;
+    if (u >= 1) {
+      this.vault = null;
+      p.y = p.roll = 0;
+      p.play(null);
+      this.fx.burst(tmp.set(p.x, 0.06, p.z), 12, 3, SPRAY, 0.045);
+      this.sound?.play("land");
+    }
+    p.animate(dt, 0, 0, this.gust);
+  }
+
+  /** In the air beside something tall: keep going, along it. */
+  private tryWallRun(wx: number, wz: number) {
+    const p = this.player;
+    for (const box of STATICS) {
+      if (box.h < 2.1 || box === this.wallSpent || p.y > box.h - 0.5) continue;
+      const c = circleBox(p.x, p.z, 0.66, box);
+      if (!c) continue;
+      /* Tangent to the face, whichever way you are already headed. */
+      const along = wx * -c.nz + wz * c.nx;
+      if (Math.abs(along) < 0.45) continue;
+      this.wall = { box, nx: c.nx, nz: c.nz, dir: Math.sign(along), t: 0 };
+      this.wallSpent = box;
+      this.jumps = 1;
+      this.airFlip = p.flip = 0;
+      p.play(null);
+      this.sound?.play("land");
+      this.rush = 0.7;
+      return;
+    }
+  }
+
+  private stepWall(w: NonNullable<Game["wall"]>, wx: number, wz: number, wish: number, dt: number) {
+    const p = this.player;
+    w.t += dt;
+    const c = circleBox(p.x, p.z, 0.95, w.box);
+    const tx = -w.nz * w.dir;
+    const tz = w.nx * w.dir;
+    const leave = (vx: number, vz: number, vy: number) => {
+      this.wall = null;
+      this.pvx = vx;
+      this.pvz = vz;
+      this.pvy = vy;
+      p.roll = 0;
+      this.falling = true;
+    };
+    if (this.buffered === "jump") {
+      /* Kick off: out, up and over. */
+      this.buffered = null;
+      leave(w.nx * 7.5 + tx * 4.5, w.nz * 7.5 + tz * 4.5, 8.4);
+      this.jumps = 1;
+      p.yaw = Math.atan2(this.pvx, this.pvz);
+      this.somersault();
+      this.sound?.play("jump");
+      this.fx.burst(tmp.set(p.x - w.nx * 0.4, p.y + 0.4, p.z - w.nz * 0.4), 14, 4, SPARK, 0.07);
+    } else if (!c || w.t > 1 || wish < 0.2 || wx * tx + wz * tz < -0.3) leave(tx * 6.5 + w.nx * 1.5, tz * 6.5 + w.nz * 1.5, 1.5);
+    else {
+      w.nx = c.nx;
+      w.nz = c.nz;
+      /* Rises, levels, then gravity starts to win. */
+      p.y = Math.max(0.3, Math.min(w.box.h - 0.45, p.y + (3.4 - w.t * 6.2) * dt));
+      this.pvx = tx * 8.8;
+      this.pvz = tz * 8.8;
+      p.x += this.pvx * dt + c.nx * (c.depth - 0.53) * damp(20, dt);
+      p.z += this.pvz * dt + c.nz * (c.depth - 0.53) * damp(20, dt);
+      this.contain(p);
+      const yaw = Math.atan2(tx, tz);
+      p.yaw += angleTo(p.yaw, yaw) * damp(22, dt);
+      /* Feet to the wall, head away. Left of the heading is +X in body space. */
+      const lean = c.nx * Math.cos(yaw) - c.nz * Math.sin(yaw) > 0 ? -0.5 : 0.5;
+      p.roll += (lean - p.roll) * damp(16, dt);
+      if (Math.random() < dt * 22) this.fx.burst(tmp.set(p.x - c.nx * 0.4, p.y + 0.1, p.z - c.nz * 0.4), 3, 2.4, SPRAY, 0.04);
+    }
+    p.animate(dt, this.wall ? 8.8 : 0, 0, this.gust);
+  }
+
+  /** Anyone the slide reaches goes over it. */
+  private slideThrough() {
+    const p = this.player;
+    for (const e of this.enemies) {
+      if (this.tripped.has(e) || !this.hittable(e) || Math.hypot(e.body.x - p.x, e.body.z - p.z) > 1.05) continue;
+      this.tripped.add(e);
+      this.hitEnemy(e, TRIP);
+    }
+    if (Math.random() < 0.5) this.fx.burst(tmp.set(p.x, 0.05, p.z), 3, 3, SPRAY, 0.05);
   }
 
   /** Whatever left you in the air, gravity brings you down on your feet. */
@@ -1065,19 +1251,48 @@ export class Game {
       this.pvy = 0;
       return;
     }
+    const before = p.y;
     this.pvy -= 24 * dt;
     p.y += this.pvy * dt;
+    if (this.pvy < 0) {
+      /* Coming down on top of a machine: spring off it, never sink into it. */
+      const top = STATICS.find((b) => before >= b.h - 0.05 && p.y < b.h && circleBox(p.x, p.z, 0.3, b));
+      if (top) {
+        const v = Math.hypot(this.pvx, this.pvz);
+        const [dx, dz] = v > 1 ? [this.pvx / v, this.pvz / v] : [Math.sin(p.yaw), Math.cos(p.yaw)];
+        p.y = top.h;
+        this.pvy = 6.8;
+        this.pvx = dx * 9;
+        this.pvz = dz * 9;
+        this.jumps = 1;
+        this.somersault();
+        this.sound?.play("land");
+        this.fx.burst(tmp.set(p.x, p.y, p.z), 12, 3, SPARK, 0.06);
+      }
+    }
     if (!this.falling && !this.move && p.y > 0.5) {
       this.falling = true;
       p.play("drop");
     }
     if (p.y > 0) return;
-    p.y = 0;
-    if (this.falling && !this.move) p.play(Math.hypot(this.pvx, this.pvz) > 3 ? null : "land");
-    this.falling = false;
-    this.fx.ring(tmp.set(p.x, 0.05, p.z), 1.4, 0x9fc9c0, 0.35);
-    this.fx.burst(tmp, 14, 3.5, 0x9fc9c4, 0.045);
+    const drop = -this.pvy;
+    const going = Math.hypot(this.pvx, this.pvz);
+    p.y = this.pvy = 0;
+    p.flip = p.roll = this.airFlip = 0;
+    this.jumps = 0;
+    this.wallSpent = null;
+    this.fx.ring(tmp.set(p.x, 0.05, p.z), 1.4, SPRAY, 0.35);
+    this.fx.burst(tmp, 14, 3.5, SPRAY, 0.045);
     this.sound?.play("land");
+    const roll = this.falling && !this.move && drop > 9.6 && going > 4;
+    if (this.falling && !this.move) p.play(roll ? "roll" : going > 3 ? null : "land");
+    this.falling = false;
+    if (!roll) return;
+    this.dodgeKind = DODGES.land;
+    this.dodge = DODGES.land.length;
+    this.dodgeBase = 0;
+    this.dodgeX = this.pvx / going;
+    this.dodgeZ = this.pvz / going;
   }
 
   /** Launched enemy close enough to follow up. */
@@ -1103,10 +1318,11 @@ export class Game {
     this.move = null;
     this.falling = false;
     p.spin = p.flip = p.roll = 0;
-    const foe = this.locked ?? this.pick(0, 0, 9);
+    const sliding = !airborne && this.run > 0.6 && wish > 0.5;
+    const foe = sliding ? null : (this.locked ?? this.pick(0, 0, 9));
     if (foe) p.yaw = Math.atan2(foe.body.x - p.x, foe.body.z - p.z);
     let a = wish > 0.1 ? Math.atan2(wx, wz) : p.yaw + Math.PI;
-    let kind: Dodge = airborne ? DODGES.air : DODGES.forward;
+    let kind: Dodge = airborne ? DODGES.air : sliding ? DODGES.slide : DODGES.forward;
     if (!airborne && (foe || wish <= 0.1)) {
       const off = angleTo(p.yaw, a);
       if (Math.abs(off) > 2.2) kind = DODGES.back;
@@ -1122,6 +1338,8 @@ export class Game {
       this.fx.burst(tmp.set(p.x - Math.sin(a) * 0.5, 0.9, p.z - Math.cos(a) * 0.5), 14, 4, SPARK, 0.09);
       this.sound?.play("land");
     } else if (kind === DODGES.forward) p.yaw = a;
+    this.tripped.clear();
+    this.airFlip = 0;
     this.dodgeKind = kind;
     this.dodge = kind.length;
     this.dodgeBase = Math.max(0, p.y);
@@ -1132,8 +1350,8 @@ export class Game {
     p.play(kind.clip);
     this.sound?.play("dodge");
     this.fx.wind(tmp.set(p.x, p.y + 1, p.z), this.dodgeX, this.dodgeZ, 26, 5.2);
-    this.fx.ring(tmp.set(p.x, 0.05, p.z), 2.1, 0x9fd8d0, 0.4);
-    this.fx.burst(tmp.set(p.x, 0.1, p.z), 18, 4.2, 0x9fc9c4, 0.045, tmp2.set(-this.dodgeX, 0.35, -this.dodgeZ));
+    this.fx.ring(tmp.set(p.x, 0.05, p.z), 2.1, SPRAY, 0.4);
+    this.fx.burst(tmp.set(p.x, 0.1, p.z), 18, 4.2, SPRAY, 0.045, tmp2.set(-this.dodgeX, 0.35, -this.dodgeZ));
   }
 
   /* ---------- melee ---------- */
@@ -1264,7 +1482,7 @@ export class Game {
       if (circleBox(p.x + (wide ? 0 : fx * 1.1), p.z + (wide ? 0 : fz * 1.1), wide ? 1.8 : 0.9, g)) this.breakGlass(i, fx * 5, fz * 5);
     });
     if (move.lift < 0 || (wide && move.reach > 4)) {
-      this.fx.ring(tmp.set(p.x, 0.06, p.z), 4, MINT, 0.6);
+      this.fx.ring(tmp.set(p.x, 0.06, p.z), 4, PULSE, 0.6);
       this.fx.ring(tmp.set(p.x, 0.5, p.z), 2.6, 0xffffff, 0.4);
       this.shake = 0.5;
       this.sound?.play("finisher");
@@ -1384,7 +1602,7 @@ export class Game {
     this.harm(e, damage);
     b.flash = 1;
     this.impact(at, move.heavy ? SPARK : HIT, move.heavy ? 22 : 11);
-    this.fx.ring(at, move.heavy ? 0.85 : 0.5, move.heavy ? 0xffd09a : 0xe8fff6, 0.22, this.camera);
+    this.fx.ring(at, move.heavy ? 0.85 : 0.5, move.heavy ? 0xffd09a : 0xfff3e2, 0.22, this.camera);
     this.sound?.play(move.heavy ? "heavy" : "hit");
     this.hitStop = Math.max(this.hitStop, move.heavy ? 0.075 : 0.035);
     this.shake = Math.max(this.shake, move.heavy ? 0.28 : 0.1);
@@ -1441,7 +1659,7 @@ export class Game {
     e.body.spin = 0;
     e.body.y = 0;
     e.body.play("dazed");
-    this.fx.ring(tmp.set(e.body.x, 1.3, e.body.z), 1.5, 0xffcf4a, 0.4, this.camera);
+    this.fx.ring(tmp.set(e.body.x, 1.3, e.body.z), 1.5, 0xff4a1c, 0.4, this.camera);
     this.sound?.play("counter");
   }
 
@@ -1515,11 +1733,11 @@ export class Game {
 
   private impact(at: THREE.Vector3, color: number, count: number) {
     this.fx.burst(at, count, 6, color, 0.11);
-    this.fx.burst(at, Math.ceil(count * 0.7), 3.5, 0x8fb5ae, 0.07);
+    this.fx.burst(at, Math.ceil(count * 0.7), 3.5, SPRAY, 0.07);
   }
 
   private damagePlayer(amount: number, fromX: number, fromZ: number, how: { by?: Enemy; low?: boolean; heavy?: boolean; bullet?: boolean } = {}) {
-    if (this.state !== "play" || this.exec || this.entrance > 0) return;
+    if (this.state !== "play" || this.exec || this.entrance > 0 || this.vault) return;
     const p = this.player;
     /* A jump clears sweeps and shockwaves, and most fists. */
     if (!how.bullet && this.dodge <= 0 && p.y > (how.low ? 0.25 : 0.9)) return;
@@ -1560,6 +1778,8 @@ export class Game {
     this.combo = 0;
     this.path = "";
     this.hurt = 1;
+    this.wall = null;
+    this.airFlip = 0;
     this.shake = 0.35;
     this.sound?.play("hurt");
     this.buzz(60);
@@ -1601,7 +1821,7 @@ export class Game {
     this.hp = Math.min(100, this.hp + 20);
     this.hud.line("Ammunition full", 1.4);
     this.sound?.play("ready");
-    this.fx.ring(tmp.set(s.x, 0.8, s.z), 1.4, MINT, 0.4);
+    this.fx.ring(tmp.set(s.x, 0.8, s.z), 1.4, PULSE, 0.4);
   }
 
   /** Whoever the gun means: the lock, or the nearest to where you look. */
@@ -1932,14 +2152,31 @@ export class Game {
     foe.body.play(kind === "aerial" ? "airborne" : "dazed");
     const queue = script.everyone ? this.aimTargets(5) : [];
     this.exec = { script, kind, foe, t: 0, beat: 0, gap: script.gap || Math.hypot(dx, dz), yaw: out ?? Math.atan2(dx, dz), queue, done: false };
-    this.cine = this.cineLength = script.length;
     this.cineReach = script.reach;
-    this.cineSide = Math.random() > 0.5 ? 1 : -1;
+    this.shot = this.frameShot(this.exec);
     this.hud.move(script.name, true);
     this.sound?.play("slow");
     this.slow(0.55, 0.3);
     this.buzz(40);
     if (kind === "ultimate") this.strikeLightning();
+  }
+
+  /** One steady three-quarter view, whichever is the shortest turn from where
+      you already are and has a clear line. Often that is no turn at all. */
+  private frameShot(x: Execution) {
+    const off = angleTo(x.yaw, this.camYaw);
+    const p = this.player;
+    const cx = (p.x + x.foe.body.x) / 2;
+    const cz = (p.z + x.foe.body.z) / 2;
+    const blocked = (yaw: number) => {
+      const at = { x: cx - Math.sin(yaw) * (this.cineReach + 0.4), y: 1.7, z: cz - Math.cos(yaw) * (this.cineReach + 0.4) };
+      return firstHit({ x: cx, y: 1.7, z: cz }, at, STATICS) !== null;
+    };
+    if (this.calm || this.settings.finisherCamera === "still") return this.camYaw;
+    if (Math.abs(off) > 0.4 && Math.abs(off) < 1.5 && !blocked(this.camYaw)) return this.camYaw;
+    const views = [0.8, -0.8, 1.25, -1.25, 2.2, -2.2].map((v) => x.yaw + v);
+    const cost = (yaw: number) => Math.abs(angleTo(this.camYaw, yaw)) + (blocked(yaw) ? 4 : 0);
+    return views.sort((a, b) => cost(a) - cost(b))[0];
   }
 
   private strikeLightning() {
@@ -2017,7 +2254,7 @@ export class Game {
       b.flash = 1;
       this.credit(1, 1);
       this.impact(at, big ? SPARK : HIT, big ? 30 : 13);
-      this.fx.ring(at, big ? 1.6 : 0.7, big ? 0xffd09a : 0xe8fff6, big ? 0.4 : 0.25, this.camera);
+      this.fx.ring(at, big ? 1.6 : 0.7, big ? 0xffd09a : 0xfff3e2, big ? 0.4 : 0.25, this.camera);
       this.sound?.play(big ? "heavy" : "hit");
       this.hitStop = big ? 0.1 : 0.045;
       this.shake = Math.max(this.shake, big ? 0.45 : 0.16);
@@ -2056,7 +2293,7 @@ export class Game {
 
   private blast(radius: number, except: Enemy, throwing: boolean) {
     const p = this.player;
-    this.fx.ring(tmp.set(p.x, 0.06, p.z), radius * 1.2, MINT, 0.6);
+    this.fx.ring(tmp.set(p.x, 0.06, p.z), radius * 1.2, PULSE, 0.6);
     this.fx.wind(tmp.set(p.x, 1, p.z), Math.sin(p.yaw), Math.cos(p.yaw), 20, radius * 0.7);
     this.sound?.play("finisher");
     for (const e of this.enemies) {
@@ -2113,8 +2350,8 @@ export class Game {
           e.state = "recover";
           e.t = e.role === "boss" ? -2.2 : -0.1;
           b.play("land");
-          this.fx.ring(tmp.set(b.x, 0.05, b.z), e.role === "boss" ? 5 : 1.8, 0x9fc9c0, 0.4);
-          this.impact(tmp.set(b.x, 0.1, b.z), 0x8fb5ae, 10);
+          this.fx.ring(tmp.set(b.x, 0.05, b.z), e.role === "boss" ? 5 : 1.8, SPRAY, 0.4);
+          this.impact(tmp.set(b.x, 0.1, b.z), SPRAY, 10);
           this.shake = Math.max(this.shake, e.role === "boss" ? 0.6 : 0.12);
           this.sound?.play(e.role === "boss" ? "finisher" : "land");
         }
@@ -2204,7 +2441,7 @@ export class Game {
           }
           if (e.vy < -4) {
             e.vy *= -0.25;
-            this.impact(tmp.set(b.x, 0.1, b.z), 0x8fb5ae, 10);
+            this.impact(tmp.set(b.x, 0.1, b.z), SPRAY, 10);
             this.sound?.play("land");
           } else e.vy = 0;
           friction(5);
@@ -2266,7 +2503,7 @@ export class Game {
       e.bar.scale.set(0.62 * share, 0.045, 1);
       /* Keeps the left end still as it empties. */
       e.bar.center.set(0.5 / share, 0.5);
-      e.bar.material.color.set(this.vulnerable(e) ? 0xffcf4a : 0xff8a3c);
+      e.bar.material.color.set(this.vulnerable(e) ? 0xff4a1c : 0xe9e3d8);
     }
   }
 
@@ -2474,20 +2711,21 @@ export class Game {
 
   /* ---------- world ---------- */
 
-  private collide(b: { x: number; z: number }, r: number) {
+  /** `y` is how high the feet are; whatever is lower than that is cleared. */
+  private collide(b: { x: number; z: number }, r: number, y = 0) {
     const push = (c: Contact | null) => {
       if (!c) return;
       b.x += c.nx * c.depth;
       b.z += c.nz * c.depth;
     };
-    for (const s of STATICS) push(circleBox(b.x, b.z, r, s));
-    for (const g of this.roof.panels) if (!g.broken) push(circleBox(b.x, b.z, r, g));
+    for (const s of STATICS) if (y < s.h) push(circleBox(b.x, b.z, r, s));
+    for (const g of this.roof.panels) if (!g.broken && y < g.h) push(circleBox(b.x, b.z, r, g));
     for (const prop of this.roof.props) {
       const dx = prop.x - b.x;
       const dz = prop.z - b.z;
       const d = Math.hypot(dx, dz) || 0.01;
       const overlap = prop.r + r - d;
-      if (overlap <= 0 || prop.y > 1.5 || prop.y < 0) continue;
+      if (overlap <= 0 || prop.y > 1.5 || prop.y < 0 || y > 1) continue;
       /* Walking into something light nudges it; the rest pushes back. */
       const give = 0.6 / prop.mass;
       prop.vx += (dx / d) * overlap * 14 * give;
@@ -2568,19 +2806,29 @@ export class Game {
     const p = this.player;
     const look = this.input.look;
     this.lookIdle = look.x || look.y ? 0 : this.lookIdle + realDt;
-    this.camYaw -= look.x;
+    if (!this.exec) this.camYaw -= look.x;
     this.camPitch = Math.max(-0.22, Math.min(1.05, this.camPitch + look.y));
-    look.x = look.y = 0;
 
     const playing = this.state === "play" || this.state === "won" || this.state === "lost";
     this.drama += ((playing ? clamp01((this.combo - 6) / 12) : 0) - this.drama) * damp(1.6, realDt);
-    this.cine = this.exec ? Math.max(0.001, this.exec.script.length - this.exec.t) : 0;
-    const cine = this.cine ? smooth(0, 0.3, this.cine) * smooth(this.cineLength, this.cineLength - 0.25, this.cine) : 0;
+    this.cine += ((this.exec ? 1 : 0) - this.cine) * damp(this.exec ? 5 : 3.2, realDt);
+    const { cine } = this;
+    if (this.exec) {
+      /* Glide to the shot and hold it. Your own drag still steers, and when it
+         ends the view simply stays there: nothing swings back. */
+      this.shot -= look.x;
+      const off = angleTo(this.camYaw, this.shot);
+      const want = Math.max(-1.6, Math.min(1.6, off * 4));
+      this.camTurn += (want - this.camTurn) * damp(9, realDt);
+      this.camYaw += this.camTurn * realDt;
+      this.lookIdle = 0;
+    } else this.camTurn = 0;
+    look.x = look.y = 0;
     this.shake = Math.max(0, this.shake - realDt * 1.4);
 
     const boss = this.entrance > 0 ? this.enemies.find((e) => e.role === "boss" && e.state !== "gone") : undefined;
     const follow = this.locked ?? boss ?? (this.settings.autoCamera ? this.pick(0, 0, 14) : null);
-    if (follow && playing && (this.lookIdle > (this.locked ? 0.3 : 1.1) || boss)) {
+    if (follow && playing && !this.exec && (this.lookIdle > (this.locked ? 0.3 : 1.1) || boss)) {
       const off = angleTo(this.camYaw, Math.atan2(follow.body.x - p.x, follow.body.z - p.z));
       /* A dead zone keeps the framing still while the target is on screen. */
       const dead = this.locked || boss ? 0.12 : 0.5 - this.drama * 0.35;
@@ -2593,14 +2841,14 @@ export class Game {
     if (this.exec) goal.lerp(tmp2.set(this.exec.foe.body.x, 1.35 + Math.max(0, this.exec.foe.body.y) * 0.8, this.exec.foe.body.z), 0.45);
     else if (this.target && this.move && this.hittable(this.target)) goal.lerp(tmp2.set(this.target.body.x, 1.35, this.target.body.z), 0.35);
     if (boss) goal.lerp(tmp2.set(boss.body.x, 1.7 + boss.body.y * 0.7, boss.body.z), smooth(3.4, 2.9, this.entrance) * smooth(0, 0.6, this.entrance) * 0.75);
-    this.focusPoint.lerp(goal, damp(9, realDt));
+    this.focusPoint.lerp(goal, damp(9 - cine * 6, realDt) * (this.exec ? smooth(0, 0.35, this.exec.t) : 1));
 
     /* Step back to keep a crowd in frame. */
     let crowd = 0;
     for (const e of this.enemies) if (this.alive(e) && Math.hypot(e.body.x - p.x, e.body.z - p.z) < 7) crowd++;
     const wide = Math.min(1.3, Math.max(0, crowd - 1) * 0.28);
-    const yaw = this.camYaw + cine * this.cineSide * (1.1 + (1 - this.cine / this.cineLength) * 0.5);
-    const pitch = this.camPitch * (1 - cine) - cine * 0.04;
+    const yaw = this.camYaw;
+    const pitch = THREE.MathUtils.lerp(this.camPitch, 0.06, cine);
     const reach = THREE.MathUtils.lerp(4.5 + wide - this.drama * 0.6 - this.aiming * 1.1, this.cineReach, cine);
     const cp = Math.cos(pitch);
     const dirX = -Math.sin(yaw) * cp;
@@ -2616,7 +2864,7 @@ export class Game {
     const c = this.camera;
     c.position.set(ox + dirX * this.boom, Math.max(0.35, oy + Math.sin(pitch) * this.boom), oz + dirZ * this.boom);
     lookAt.set(ox, oy - 0.1 + this.drama * 0.35, oz);
-    let fov = 58 + this.drama * 7 - cine * 10 - this.aiming * 5 + (this.bulletTime ? 5 : 0) + (this.calm ? 0 : this.rush * 9);
+    let fov = 58 + this.drama * 7 - cine * 8 - this.aiming * 5 + (this.bulletTime ? 5 : 0) + (this.calm ? 0 : this.rush * 9);
 
     /* The menu circles the hero; starting a round glides in from there. */
     this.settle = this.state === "menu" ? 0 : Math.min(1, this.settle + realDt / 1.1);
@@ -2630,7 +2878,7 @@ export class Game {
     }
     c.lookAt(lookAt);
     if (this.shake > 0 && !this.calm) {
-      const s = this.shake ** 2 * 0.5;
+      const s = this.shake ** 2 * 0.5 * (1 - cine * 0.6);
       c.position.x += (Math.random() - 0.5) * s;
       c.position.y += (Math.random() - 0.5) * s;
       c.rotateZ((Math.random() - 0.5) * s * 0.2);
@@ -2638,6 +2886,23 @@ export class Game {
     c.fov += (fov - c.fov) * (this.settle < 1 ? 1 : damp(6, realDt));
     c.updateProjectionMatrix();
     c.updateMatrixWorld();
+    this.clearView();
+  }
+
+  /** Nobody stands between the lens and the fight. */
+  private clearView() {
+    const c = this.camera.position;
+    const tx = this.focusPoint.x - c.x;
+    const tz = this.focusPoint.z - c.z;
+    const l2 = tx * tx + tz * tz || 1;
+    for (const e of this.enemies) {
+      if (e.state === "gone") continue;
+      const u = ((e.body.x - c.x) * tx + (e.body.z - c.z) * tz) / l2;
+      const aside = Math.hypot(c.x + tx * clamp01(u) - e.body.x, c.z + tz * clamp01(u) - e.body.z);
+      /* In a finisher the whole line is kept clear; in play, just the lens. */
+      const inWay = e !== this.exec?.foe && (this.exec ? u > -0.1 && u < 0.72 && aside < 0.75 : Math.hypot(e.body.x - c.x, e.body.z - c.z) < 0.95 && e.body.y < 1.5);
+      e.body.root.visible = !inWay;
+    }
   }
 }
 

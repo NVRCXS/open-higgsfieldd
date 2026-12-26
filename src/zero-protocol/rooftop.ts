@@ -5,21 +5,21 @@ import type { GlassPanel, StaticBox } from "./arena";
 import type { Weather } from "./city";
 import { box, cyl, glowSprite, merge, part, radialTexture, solidMaterial } from "./parts";
 
-const NEON_GREEN = 0x35ffc0;
+const EDGE = 0xdfe6ea;
 const AMBER = 0xffa040;
-const RED = 0xff3a2a;
+const RED = 0xff4a1c;
 const STEEL = 0x3a444a;
 const DARK = 0x161b1f;
 
 /** Fixtures: drawn as geometry, and baked into the floor's light map. */
 const FIXTURES: { x: number; z: number; r: number; color: string }[] = [
   { x: 0, z: 20.5, r: 9, color: "255,170,90" },
-  { x: -18, z: -11.5, r: 7, color: "53,255,192" },
-  { x: 17, z: -13.5, r: 7, color: "255,70,50" },
-  { x: 18, z: 14, r: 6, color: "53,255,192" },
+  { x: -18, z: -11.5, r: 7, color: "196,212,224" },
+  { x: 17, z: -13.5, r: 7, color: "255,150,84" },
+  { x: 18, z: 14, r: 6, color: "196,212,224" },
   { x: 13, z: 18, r: 5, color: "255,170,90" },
-  { x: -14, z: 14, r: 6, color: "67,198,255" },
-  { x: 22, z: 1, r: 6, color: "67,198,255" },
+  { x: -14, z: 14, r: 6, color: "255,176,96" },
+  { x: 22, z: 1, r: 6, color: "255,176,96" },
 ];
 
 function canvas2d(size: number) {
@@ -40,7 +40,7 @@ function floorAlbedo(size: number) {
   const { canvas, ctx } = canvas2d(size);
   const s = size / (ROOF_HALF * 2);
   const at = (v: number) => (v + ROOF_HALF) * s;
-  ctx.fillStyle = "#2f3638";
+  ctx.fillStyle = "#323436";
   ctx.fillRect(0, 0, size, size);
   for (let i = 0; i < 900; i++) {
     const r = (0.2 + Math.random() * 2.4) * s;
@@ -166,8 +166,8 @@ function floorLight(size: number) {
   for (let a = 0; a < 12; a++) pool(Math.cos((a / 12) * 6.283) * 9.6, -4 + Math.sin((a / 12) * 6.283) * 9.6, 2.4, "255,160,64", 0.6);
   for (const v of [-1, 1]) {
     for (let i = -5; i <= 5; i++) {
-      pool(v * 30, i * 6, 5, "53,255,192", 0.28);
-      pool(i * 6, v * 30, 5, "53,255,192", 0.28);
+      pool(v * 30, i * 6, 5, "196,212,224", 0.14);
+      pool(i * 6, v * 30, 5, "196,212,224", 0.14);
     }
   }
   return canvas;
@@ -238,8 +238,8 @@ function buildStatic(b: StaticBox, fans: THREE.Matrix4[]): THREE.BufferGeometry[
         add(cyl(1.05, 1.05, 0.25, 20), DARK, s * 1.25, h + 0.12, 0);
         fan(s * 1.25, h + 0.26, 0, 0.95, false);
       }
-      add(box(0.5, 0.07, 0.04), NEON_GREEN, hx - 0.5, h - 0.3, hz + 0.06, 3);
-      add(box(0.5, 0.07, 0.04), NEON_GREEN, hx - 0.5, h - 0.3, -hz - 0.06, 3);
+      add(box(0.5, 0.07, 0.04), EDGE, hx - 0.5, h - 0.3, hz + 0.06, 3);
+      add(box(0.5, 0.07, 0.04), EDGE, hx - 0.5, h - 0.3, -hz - 0.06, 3);
       break;
     case "vent":
       add(box(hx * 2, h * 0.72, hz * 2), STEEL, 0, h * 0.36, 0);
@@ -248,8 +248,8 @@ function buildStatic(b: StaticBox, fans: THREE.Matrix4[]): THREE.BufferGeometry[
       add(cyl(0.5, 0.5, h * 0.5, 12), STEEL, hx * 0.5, h * 0.95, 0);
       add(cyl(0.68, 0.5, 0.2, 12), DARK, hx * 0.5, h * 1.2, 0);
       fan(-hx * 0.4, h + 0.02, 0, 0.72, false);
-      add(box(hx * 1.4, 0.08, 0.05), x > 0 ? RED : 0x43c6ff, 0, h * 0.68, hz + 0.05, 3);
-      add(box(hx * 1.4, 0.08, 0.05), x > 0 ? RED : 0x43c6ff, 0, h * 0.68, -hz - 0.05, 3);
+      add(box(hx * 1.4, 0.08, 0.05), x > 0 ? RED : 0xffc07a, 0, h * 0.68, hz + 0.05, 3);
+      add(box(hx * 1.4, 0.08, 0.05), x > 0 ? RED : 0xffc07a, 0, h * 0.68, -hz - 0.05, 3);
       break;
     case "duct": {
       const long = hx > hz;
@@ -267,7 +267,7 @@ function buildStatic(b: StaticBox, fans: THREE.Matrix4[]): THREE.BufferGeometry[
       add(cyl(0.3, hx, 0.6, 24), DARK, 0, h - 0.1, 0);
       for (const y of [1.6, 2.7, 3.8]) add(cyl(hx + 0.05, hx + 0.05, 0.1, 24), DARK, 0, y, 0);
       for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) add(box(0.2, 1.1, 0.2), DARK, sx * 1.5, 0.55, sz * 1.5);
-      add(box(0.1, 2.2, 0.5), 0x43c6ff, -hx - 0.02, 2.6, 0, 2);
+      add(box(0.1, 2.2, 0.5), 0xffc07a, -hx - 0.02, 2.6, 0, 2);
       break;
     case "generator":
       add(box(hx * 2, h - 0.3, hz * 2), 0x6a4a1c, 0, h / 2, 0);
@@ -294,9 +294,9 @@ function buildStatic(b: StaticBox, fans: THREE.Matrix4[]): THREE.BufferGeometry[
       add(box(2.6, 0.14, 0.12), AMBER, 0, 2.95, -hz - 0.12, 4);
       add(box(3.2, 0.1, 1.2), DARK, 0, 3.15, -hz - 0.6);
       for (const s of [-1, 1]) {
-        add(box(0.07, 3.2, 0.07), NEON_GREEN, s * (hx + 0.02), 2, -hz - 0.02, 3);
+        add(box(0.07, 3.2, 0.07), EDGE, s * (hx + 0.02), 2, -hz - 0.02, 3);
         add(box(1.2, 0.8, 0.08), 0x0b1512, s * 3.3, 2.2, -hz - 0.03);
-        for (let i = 0; i < 4; i++) add(box(0.7 - i * 0.12, 0.05, 0.04), NEON_GREEN, s * 3.3 - 0.1, 2.45 - i * 0.15, -hz - 0.1, 2);
+        for (let i = 0; i < 4; i++) add(box(0.7 - i * 0.12, 0.05, 0.04), EDGE, s * 3.3 - 0.1, 2.45 - i * 0.15, -hz - 0.1, 2);
       }
       add(cyl(0.09, 0.09, 5), DARK, 3.6, h + 2.4, 1);
       add(box(2, 0.9, 1.4), STEEL, -2.6, h + 0.55, 0.6);
@@ -343,8 +343,8 @@ export class Rooftop {
     for (const s of [-1, 1]) {
       parts.push(part(box(60, 0.3, 0.5), DARK, { pos: [0, 0.15, s * 29.75], rough: 0.3 }));
       parts.push(part(box(0.5, 0.3, 60), DARK, { pos: [s * 29.75, 0.15, 0], rough: 0.3 }));
-      parts.push(part(box(59, 0.05, 0.06), NEON_GREEN, { pos: [0, 0.3, s * 29.48], glow: 2.2 }));
-      parts.push(part(box(0.06, 0.05, 59), NEON_GREEN, { pos: [s * 29.48, 0.3, 0], glow: 2.2 }));
+      parts.push(part(box(59, 0.05, 0.06), EDGE, { pos: [0, 0.3, s * 29.48], glow: 0.9 }));
+      parts.push(part(box(0.06, 0.05, 59), EDGE, { pos: [s * 29.48, 0.3, 0], glow: 0.9 }));
     }
     for (const p of this.panels) {
       const long = p.hx > p.hz;
@@ -372,7 +372,7 @@ export class Rooftop {
 
     this.glass = new THREE.InstancedMesh(
       new THREE.BoxGeometry(1, 1, 1),
-      new THREE.MeshStandardMaterial({ color: 0x9fd8cc, roughness: 0.04, metalness: 0.2, transparent: true, opacity: 0.12, envMapIntensity: 1.1, depthWrite: false }),
+      new THREE.MeshStandardMaterial({ color: 0xb4c6d0, roughness: 0.04, metalness: 0.2, transparent: true, opacity: 0.12, envMapIntensity: 1.1, depthWrite: false }),
       this.panels.length,
     );
     this.glass.frustumCulled = false;
@@ -387,7 +387,7 @@ export class Rooftop {
       part(box(0.3, 0.14, 0.02), AMBER, { pos: [0.2, 0.05, 0.52], glow: 1.5 }),
     ]);
     const barrel = merge([
-      part(cyl(0.38, 0.38, 1.05, 16), 0x7a2a1c, { rough: 0.3 }),
+      part(cyl(0.38, 0.38, 1.05, 16), 0x5c1d12, { rough: 0.38 }),
       /* Lit band: this one goes up when shot. */
       part(cyl(0.386, 0.386, 0.1, 16), 0xff7a2a, { glow: 1.4 }),
       part(cyl(0.41, 0.41, 0.06, 16), DARK, { pos: [0, 0.2, 0] }),
@@ -417,7 +417,7 @@ export class Rooftop {
     const soft = radialTexture([[0, "rgba(255,255,255,.5)"], [0.5, "rgba(255,255,255,.14)"], [1, "transparent"]], 128);
     for (let i = 0; i < (high ? 14 : 8); i++) {
       const s = new THREE.Sprite(
-        new THREE.SpriteMaterial({ map: soft, color: i % 3 ? 0x5d7f7b : 0x7a6a5a, opacity: 0.09, transparent: true, depthWrite: false }),
+        new THREE.SpriteMaterial({ map: soft, color: i % 3 ? 0x6b747b : 0x7a6a5a, opacity: 0.09, transparent: true, depthWrite: false }),
       );
       s.scale.set(22 + Math.random() * 14, 5 + Math.random() * 3, 1);
       s.position.set((Math.random() - 0.5) * 70, 0.6 + Math.random() * 1.6, (Math.random() - 0.5) * 70);

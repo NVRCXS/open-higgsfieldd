@@ -33,6 +33,8 @@ export interface Settings {
   autoCamera: boolean;
   /** Faces and closes on the enemy you most likely mean. */
   assist: boolean;
+  /** Whether finishers may turn the view. */
+  finisherCamera: "cinematic" | "still";
   scale: number;
   opacity: number;
   /** Touch button offsets from their default place, in CSS pixels. */
@@ -47,7 +49,7 @@ export const DEFAULT_KEYS: Record<string, Action> = {
 };
 
 export const DEFAULTS: Settings = {
-  quality: "auto", fps: 60, effects: 0.75, music: 0.6, vibration: true, look: 1, autoCamera: true, assist: true,
+  quality: "auto", fps: 60, effects: 0.75, music: 0.6, vibration: true, look: 1, autoCamera: true, assist: true, finisherCamera: "cinematic",
   scale: 1, opacity: 0.85, layout: {}, keys: DEFAULT_KEYS,
 };
 

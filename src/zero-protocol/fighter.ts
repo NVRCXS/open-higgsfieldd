@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-import { box, characterMaterial, cyl, damp, FABRIC, merge, part, radialTexture, smooth, solidMaterial } from "./parts";
+import { angleTo, box, characterMaterial, cyl, damp, FABRIC, merge, part, radialTexture, smooth, solidMaterial } from "./parts";
 import type { PartOptions } from "./parts";
 import type { EnemyRole } from "./rounds";
 import { detail, footGeometry, grow, hairGeometry, handParts, headGeometry, radiusAt, tube } from "./sculpt";
@@ -63,25 +63,25 @@ interface Look {
 const LOOKS: Record<Role, Look> = {
   /* Kade Arden: oxblood road coat, lit seams, silver forelock. */
   hero: {
-    skin: 0x9a6a50, hair: { color: 0x1c1210, streak: 0xb9c4c4 }, eyes: { kind: "band", color: 0x3dffc4 },
-    coat: { color: 0x47100f, lapel: 0x571716, collar: 0x300b0c, hem: 0.56, trim: 0x3dffc4, buttons: 0 },
-    cloth: 0x5c646a, plate: 0x24292d, trim: 0x3dffc4, pads: 0, trousers: 0x1d2328, boots: 0x2a201c, hands: 0x9a6a50,
+    skin: 0x9a6a50, hair: { color: 0x1c1210, streak: 0x9c958c }, eyes: { kind: "band", color: 0xffe6c4 },
+    coat: { color: 0x47100f, lapel: 0x571716, collar: 0x300b0c, hem: 0.56, trim: 0xffe6c4, buttons: 0 },
+    cloth: 0x4a4845, plate: 0x24292d, trim: 0xffe6c4, pads: 0, trousers: 0x1c1b1b, boots: 0x2a201c, hands: 0x9a6a50,
   },
   warden: {
-    skin: 0xa9785f, helmet: 0x3f5268, eyes: { kind: "band", color: 0xffa12e },
-    cloth: 0x2c3a4c, plate: 0x4d637c, trim: 0xffa12e, pads: 1, trousers: 0x222c39, boots: 0x14181d, hands: 0x171b20,
+    skin: 0xa9785f, helmet: 0x33373b, eyes: { kind: "band", color: 0xff4a1c },
+    cloth: 0x24272a, plate: 0x4b5055, trim: 0xff4a1c, pads: 1, trousers: 0x1d1f22, boots: 0x131415, hands: 0x151618,
   },
   gunner: {
-    skin: 0xa9785f, helmet: 0x5b5a34, eyes: { kind: "band", color: 0xff4630 },
-    cloth: 0x3a3c26, plate: 0x6d6b3c, trim: 0xff4630, pads: 0.8, trousers: 0x2a2c1f, boots: 0x16150f, hands: 0x17180f,
+    skin: 0xa9785f, helmet: 0x6a5b45, eyes: { kind: "band", color: 0xff4a1c },
+    cloth: 0x35302a, plate: 0x7a6a52, trim: 0xff4a1c, pads: 0.8, trousers: 0x272320, boots: 0x141210, hands: 0x151311,
   },
   elite: {
-    skin: 0xa9785f, helmet: 0x6b3fa0, eyes: { kind: "band", color: 0xd36bff },
-    cloth: 0x2b2138, plate: 0x7d55b3, trim: 0xd36bff, pads: 1.35, trousers: 0x211a2b, boots: 0x15111a, hands: 0x17121d,
+    skin: 0xa9785f, helmet: 0x0d0e10, eyes: { kind: "band", color: 0xff4a1c },
+    cloth: 0x101113, plate: 0x17191c, trim: 0xff4a1c, pads: 1.45, trousers: 0x0f1012, boots: 0x0b0c0d, hands: 0x0b0c0d,
   },
   /* Director Voss: shaved head, bone greatcoat, implant eye. */
   boss: {
-    skin: 0xb58a74, eyes: { kind: "implant", color: 0xff2438 },
+    skin: 0xb58a74, eyes: { kind: "implant", color: 0xff4a1c },
     coat: { color: 0xa39c8d, lapel: 0x8f1322, collar: 0x8f1322, hem: 0.3, trim: 0xd8a640, buttons: 0xd8a640 },
     cloth: 0x7d0f1c, plate: 0x7d0f1c, trim: 0xd8a640, pads: 0, trousers: 0x3a3733, boots: 0x3b1014, hands: 0x4a0c14,
   },
@@ -170,7 +170,7 @@ function head(look: Look, lead: boolean) {
     const silver = new THREE.Color(streak ?? color);
     out.push(on(hairGeometry(64, 36, 0.016, true), color, {
       pos: centre, kind: FABRIC.hair,
-      paint: (x, y, z, c) => void c.lerp(silver, 0.85 * Math.exp(-(((x - 0.012) / 0.011) ** 2)) * smooth(0, 0.05, z) * smooth(1.75, 1.77, y)),
+      paint: (x, y, z, c) => void c.lerp(silver, 0.8 * Math.exp(-(((x - 0.016) / 0.0055) ** 2)) * smooth(0.03, 0.07, z) * smooth(1.75, 1.77, y)),
     }));
   }
   if (look.helmet !== undefined) {
@@ -339,7 +339,7 @@ function gunGeometry(long: boolean) {
     part(box(0.022, barrel * 0.85, 0.022), 0x101315, { pos: [0, y + 0.01, 0.027], rough: 0.4 }),
     part(cyl(long ? 0.012 : 0.007, long ? 0.012 : 0.007, 0.02, 10), 0x050607, { pos: [0, y - barrel / 2, 0.054], rough: 0.2 }),
     part(box(0.022, 0.036, 0.09), 0x101315, { pos: [0, -0.345, -0.004], rough: 0.5 }),
-    part(box(0.026, 0.05, 0.004), 0x3dffc4, { pos: [0, y, 0.069], glow: 1.2 }),
+    part(box(0.026, 0.05, 0.004), 0xffe6c4, { pos: [0, y, 0.069], glow: 1.2 }),
   ]);
 }
 
@@ -417,6 +417,11 @@ export const CLIPS = {
   backdraft: { length: 0.8, rate: 32, keys: [[0, WIND], [0.08, { ...GUARD, spine: [0.1, -0.6, 0], armR: [-1.5, 0, -0.9], foreR: [-0.2, 0, 0], armL: [-0.6, 0, 0.7], foreL: [-1.6, 0, 0], y: -0.12 }], [0.2, { ...GUARD, spine: [0.1, 0.6, 0], armL: [-1.5, 0, 0.9], foreL: [-0.2, 0, 0], armR: [-0.6, 0, -0.7], foreR: [-1.6, 0, 0], y: -0.12 }], [0.36, { spine: [0.35, 0, 0], head: [-0.3, 0, 0], armL: [-1.6, -0.12, 0.05], foreL: [-0.03, 0, 0], armR: [-1.6, 0.12, -0.05], foreR: [-0.03, 0, 0], thighL: [-1.1, 0, 0.1], shinL: [1.05, 0, 0], thighR: [0.75, 0, -0.1], shinR: [0.2, 0, 0], y: -0.24 }], [0.6, GUARD]] },
   dazed: { length: 9, rate: 9, keys: [[0, { spine: [0.42, 0.15, 0.1], head: [0.45, 0.2, 0.15], armL: [-0.25, 0, 0.12], foreL: [-0.3, 0, 0], armR: [-0.1, 0, -0.1], foreR: [-0.35, 0, 0], thighL: [-0.45, 0, 0.12], shinL: [0.75, 0, 0], thighR: [0.1, 0, -0.14], shinR: [0.55, 0, 0], y: -0.12 }]] },
   kneel: { length: 99, rate: 9, keys: [[0, { spine: [0.45, 0, 0], head: [-0.25, 0, 0], armL: [-0.55, 0, 0.2], foreL: [-0.6, 0, 0], armR: [0.1, 0, -0.35], foreR: [-0.3, 0, 0], thighL: [-1.55, 0, 0.12], shinL: [1.6, 0, 0], thighR: [0.05, 0, -0.1], shinR: [1.65, 0, 0], y: -0.45 }]] },
+  powerSlide: { length: 0.74, rate: 26, keys: [[0, { hips: [-0.95, 0.25, 0], spine: [0.35, -0.3, 0.1], head: [0.5, 0.1, 0], armL: [0.75, 0, 0.75], foreL: [-0.35, 0, 0], armR: [-0.7, 0, -0.5], foreR: [-1.1, 0, 0], thighR: [-0.72, 0, -0.08], shinR: [0.05, 0, 0], thighL: [-1.05, 0, 0.5], shinL: [2.15, 0, 0], y: -0.66 }], [0.56, { ...GUARD, spine: [0.45, 0, 0], thighL: [-1.2, 0, 0.1], shinL: [1.4, 0, 0], y: -0.32 }]] },
+  skid: { length: 0.26, rate: 30, keys: [[0, { hips: [0, 0.35, 0], spine: [-0.32, 0.3, 0], head: [0.2, -0.4, 0], armL: [-0.7, 0, 0.75], foreL: [-0.6, 0, 0], armR: [0.4, 0, -0.8], foreR: [-0.7, 0, 0], thighL: [-0.95, 0, 0.15], shinL: [0.35, 0, 0], thighR: [0.35, 0, -0.2], shinR: [1.05, 0, 0], y: -0.24 }]] },
+  tuck: { length: 0.5, rate: 26, keys: [[0, { spine: [0.75, 0, 0], head: [0.4, 0, 0], armL: [-1.1, 0, 0.25], foreL: [-1.4, 0, 0], armR: [-1.1, 0, -0.25], foreR: [-1.4, 0, 0], thighL: [-1.9, 0, 0.1], shinL: [2, 0, 0], thighR: [-1.75, 0, -0.1], shinR: [2, 0, 0] }], [0.34, { spine: [0.15, 0, 0], armL: [-0.5, 0, 1], foreL: [-0.4, 0, 0], armR: [-0.4, 0, -1], foreR: [-0.4, 0, 0], thighL: [-0.8, 0, 0.1], shinL: [0.9, 0, 0], thighR: [-0.2, 0, -0.1], shinR: [0.7, 0, 0] }]] },
+  /* One hand down on the obstacle, legs swung through together. */
+  vault: { length: 0.9, rate: 26, keys: [[0, { hips: [0, 0, -0.25], spine: [0.55, 0.25, 0.2], head: [-0.4, -0.1, 0], armL: [-0.75, 0, 0.45], foreL: [-0.05, 0, 0], armR: [-0.3, 0, -1.1], foreR: [-0.5, 0, 0], thighL: [-1.45, 0, -0.35], shinL: [1.3, 0, 0], thighR: [-1.6, 0, -0.55], shinR: [0.9, 0, 0] }]] },
   aim: { length: 9, rate: 12, keys: [[0, AIM]] },
   shoot: { length: 0.35, rate: 40, keys: [[0, { ...AIM, armR: [-1.85, 0.42, 0], foreR: [-0.35, 0, 0], spine: [-0.08, -0.55, 0] }], [0.1, AIM]] },
   staggerA: { length: 0.42, rate: 28, keys: [[0, { spine: [-0.45, 0.6, 0.1], head: [-0.3, 0.6, 0], armL: [-0.4, 0, 0.8], foreL: [-0.7, 0, 0], armR: [0.3, 0, -0.6], foreR: [-0.8, 0, 0], thighL: [-0.35, 0, 0.1], shinL: [0.6, 0, 0], thighR: [0.5, 0, -0.1], shinR: [0.3, 0, 0], y: -0.06 }], [0.26, GUARD]] },
@@ -466,6 +471,13 @@ export class Fighter {
   aim: "none" | "one" | "two" | "reload" = "none";
   aimPitch = 0;
   recoil = 0;
+  /** World bearing the eyes keep to, or null for straight ahead. */
+  gaze: number | null = null;
+  private bank = 0;
+  private surge = 0;
+  private look = 0;
+  private lastYaw = 0;
+  private lastForward = 0;
 
   constructor(readonly role: Role, readonly scale: number, level = 1) {
     this.material = characterMaterial({ side: LOOKS[role].coat ? THREE.DoubleSide : THREE.FrontSide, envMapIntensity: 1.5 });
@@ -554,6 +566,17 @@ export class Fighter {
     this.clipTime += dt;
     if (this.clip && this.clipTime >= this.clip.length) this.clip = null;
 
+    /* Lean into turns and against changes of pace, from the motion itself. */
+    const turning = dt > 0 ? angleTo(this.lastYaw, this.yaw) / dt : 0;
+    const pushing = dt > 0 ? (forward - this.lastForward) / dt : 0;
+    this.lastYaw = this.yaw;
+    this.lastForward = forward;
+    const loose = !this.clip && this.aim === "none";
+    this.bank += ((loose ? Math.max(-0.3, Math.min(0.3, turning * forward * 0.009)) : 0) - this.bank) * damp(8, dt);
+    this.surge += ((loose ? Math.max(-0.2, Math.min(0.24, pushing * 0.011)) : 0) - this.surge) * damp(7, dt);
+    const seen = this.gaze === null ? 0 : Math.max(-1.1, Math.min(1.1, angleTo(this.yaw, this.gaze)));
+    this.look += (seen - this.look) * damp(8, dt);
+
     let pose: Pose;
     let rate = 13;
     const speed = Math.hypot(forward, side);
@@ -562,8 +585,9 @@ export class Fighter {
       for (const [t, p] of this.clip.keys) if (this.clipTime >= t) pose = p;
       rate = this.clip.rate ?? 20;
     } else if (speed > 0.5) {
-      this.phase += (speed / 1.05) * dt * (speed > 3 ? 1.55 : 2.1);
-      pose = this.runPose(forward, side, speed);
+      /* Stride lengthens with pace, so the feet keep to the ground. */
+      this.phase += (speed / (0.42 + Math.min(speed, 9.5) * 0.105)) * dt;
+      pose = this.gait(forward, side, speed);
       rate = 22;
     } else {
       const breathe = Math.sin(this.time * 2.1) * 0.025;
@@ -589,7 +613,7 @@ export class Fighter {
       const [x, y, z] = pose[name] ?? ZERO;
       const r = this.bones[name].rotation;
       r.x += (x - r.x) * k;
-      r.y += (y - r.y) * k;
+      r.y += (y + (loose && name === "head" ? this.look * 0.65 : loose && name === "spine" ? this.look * 0.2 : 0) - r.y) * k;
       r.z += (z - r.z) * k;
     }
     this.hipY += ((pose.y ?? 0) - this.hipY) * k;
@@ -598,7 +622,7 @@ export class Fighter {
 
     this.root.position.set(this.x, 0, this.z);
     this.root.rotation.y = this.yaw + this.spin;
-    this.pivot.rotation.set(this.tip + this.flip, 0, this.roll);
+    this.pivot.rotation.set(this.tip + this.flip + this.surge, 0, this.roll - this.bank);
     /* Lying down, the body's own thickness rests on the roof. */
     this.pivot.position.y = 0.95 + this.y / this.scale - Math.abs(Math.sin(this.tip)) * 0.81;
     this.shadow.position.y = 0.02;
@@ -609,28 +633,47 @@ export class Fighter {
     this.material.emissive.setRGB(this.flash * 0.022, this.flash * 0.018, this.flash * 0.012);
   }
 
-  private runPose(forward: number, side: number, speed: number): Pose {
-    const s = Math.sin(this.phase);
-    const c = Math.cos(this.phase);
+  /** One leg's cycle: drive back straight, fold, swing through high, reach. */
+  private leg(phase: number, amp: number, sprint: number) {
+    const s = Math.sin(phase);
+    const c = Math.cos(phase);
+    /* More flexion in front than extension behind, as real hips allow. */
+    const thigh = s > 0 ? -s * (0.5 + amp * 0.42 + sprint * 0.35) : -s * (0.38 + amp * 0.3);
+    /* Heel folds up as the thigh comes forward, opens again for contact. */
+    const fold = Math.max(0, c) ** 0.8 * (0.45 + amp * 0.85 + sprint * 0.45);
+    return { thigh: thigh - 0.1 * amp, shin: 0.12 + fold + Math.max(0, -s) * 0.12 };
+  }
+
+  /** Walk, run, sprint, backpedal and side-step from one set of curves. */
+  private gait(forward: number, side: number, speed: number): Pose {
     const amp = Math.min(1, speed / 5.5);
+    const sprint = Math.max(0, Math.min(1, (speed - 6.6) / 2));
     const dir = forward < -0.5 ? -1 : 1;
-    const strafe = Math.max(-1, Math.min(1, side / 4)) * 0.35;
-    const swing = 0.35 + amp * 0.6;
-    const lift = 0.35 + amp * 0.95;
-    const lean = forward > 0 ? 0.08 + amp * 0.22 : -0.02;
+    const across = Math.max(-1, Math.min(1, side / 4));
+    const straight = 1 - Math.abs(across) * 0.55;
+    const s = Math.sin(this.phase);
+    const left = this.leg(this.phase * dir, amp, sprint);
+    const right = this.leg(this.phase * dir + Math.PI, amp, sprint);
+    const lean = forward > 0 ? 0.06 + amp * 0.14 + sprint * 0.2 : -0.04;
+    /* Side steps open and cross under a body that stays square. */
+    const cross = across * 0.34 * s;
+    const arm = 0.45 + amp * 0.35 + sprint * 0.45;
+    const bent = -1.05 - amp * 0.45 - sprint * 0.25;
     return {
-      hips: [0, s * 0.12 * dir, 0],
-      spine: [lean, -s * 0.28 * dir, 0],
-      head: [-lean * 0.8, s * 0.16 * dir, 0],
-      thighL: [-s * swing * dir - 0.18 * amp, 0, 0.05 + strafe * s],
-      shinL: [0.15 + Math.max(0, c * dir) * lift, 0, 0],
-      thighR: [s * swing * dir - 0.18 * amp, 0, -0.05 - strafe * s],
-      shinR: [0.15 + Math.max(0, -c * dir) * lift, 0, 0],
-      armL: [s * swing * 0.85 * dir - 0.1, 0, 0.16],
-      foreL: [-0.9 - amp * 0.6, 0, 0],
-      armR: [-s * swing * 0.85 * dir - 0.1, 0, -0.16],
-      foreR: [-0.9 - amp * 0.6, 0, 0],
-      y: -0.05 - Math.abs(s) * 0.05 * amp,
+      hips: [0, s * 0.16 * dir * straight, Math.cos(this.phase) * 0.05 * amp],
+      spine: [lean, -s * 0.3 * dir * straight, -Math.cos(this.phase) * 0.05 * amp - across * 0.06],
+      /* The head cancels the shoulders, so the eyes stay level. */
+      head: [-lean * 0.75, s * 0.15 * dir * straight, across * 0.04],
+      thighL: [left.thigh * straight, 0, 0.05 + cross + Math.max(0, across) * 0.1],
+      shinL: [left.shin * (0.6 + straight * 0.4), 0, 0],
+      thighR: [right.thigh * straight, 0, -0.05 + cross + Math.min(0, across) * 0.1],
+      shinR: [right.shin * (0.6 + straight * 0.4), 0, 0],
+      armL: [s * arm * dir * straight - 0.12, 0, 0.14 + (1 - sprint) * 0.06],
+      foreL: [bent + s * 0.25, 0, -0.12 * sprint],
+      armR: [-s * arm * dir * straight - 0.12, 0, -0.14 - (1 - sprint) * 0.06],
+      foreR: [bent - s * 0.25, 0, 0.12 * sprint],
+      /* Two bounces a stride: lowest at each contact, highest in flight. */
+      y: -0.07 - 0.025 * sprint + Math.cos(this.phase * 2) * (0.018 + 0.022 * amp),
     };
   }
 

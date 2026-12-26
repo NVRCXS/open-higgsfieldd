@@ -225,7 +225,7 @@ export class Effects {
             vA = t >= 0.0 && t < 1.0 ? sin(3.14159 * pow(t, 0.6)) * (1.0 - position.x) : 0.0; vX = position.y;
             gl_Position = vA > 0.0 ? projectionMatrix * viewMatrix * vec4(p, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
           }`,
-        fragmentShader: `varying float vA; varying float vX; void main() { gl_FragColor = vec4(vec3(0.62, 0.86, 0.84) * vA * (1.0 - abs(vX) * 1.6) * 0.6, 1.0); ${OUTPUT} }`,
+        fragmentShader: `varying float vA; varying float vX; void main() { gl_FragColor = vec4(vec3(0.80, 0.84, 0.86) * vA * (1.0 - abs(vX) * 1.6) * 0.6, 1.0); ${OUTPUT} }`,
         blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide,
       }),
     );
@@ -390,7 +390,7 @@ export class Ribbon {
   static material() {
     return new THREE.ShaderMaterial({
       vertexShader: "attribute float alpha; varying float vA; void main() { vA = alpha; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }",
-      fragmentShader: `varying float vA; void main() { gl_FragColor = vec4(vec3(0.5, 0.85, 0.8) * vA * vA * 0.4, 1.0); ${OUTPUT} }`,
+      fragmentShader: `varying float vA; void main() { gl_FragColor = vec4(vec3(0.86, 0.78, 0.68) * vA * vA * 0.4, 1.0); ${OUTPUT} }`,
       blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide,
     });
   }
