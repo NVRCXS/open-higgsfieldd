@@ -172,7 +172,7 @@ export class Sound {
       case "clang": this.tone(t, 420, 380, 0.4, 0.14, "square", 2400); this.tone(t, 677, 640, 0.3, 0.08, "square", 4000); return this.hiss(t, 700, 0.2, 0.5, "lowpass");
       case "glass": for (let i = 0; i < 7; i++) this.tone(t + i * 0.035 * Math.random() * 3, 2400 + Math.random() * 4200, 0, 0.12 + Math.random() * 0.25, 0.06, "triangle", 14000); return this.hiss(t, 5200, 0.4, 0.5, "highpass");
       case "shot": this.hiss(t, 3200, 0.16, 0.7, "lowpass", 300); return this.tone(t, 260, 50, 0.1, 0.4);
-      case "dodge": return this.hiss(t, 500, 0.24, 0.24, "bandpass", 1500);
+      case "dodge": this.hiss(t, 260, 0.5, 0.5, "bandpass", 1900); return this.hiss(t + 0.05, 2600, 0.34, 0.14, "bandpass", 700);
       case "slow": return this.tone(t, 320, 40, 0.8, 0.35);
       case "land": return this.tone(t, 110, 34, 0.25, 0.7);
       case "hurt": this.tone(t, 120, 50, 0.2, 0.6); return this.hiss(t, 500, 0.12, 0.5, "lowpass");

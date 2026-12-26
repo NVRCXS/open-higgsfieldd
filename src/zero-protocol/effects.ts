@@ -28,11 +28,14 @@ function rain(count: number, uniforms: Record<string, THREE.IUniform>) {
     new THREE.ShaderMaterial({
       uniforms: { ...uniforms, uBox: { value: RAIN_BOX } },
       vertexShader: /* glsl */ `
-        attribute float corner; uniform vec3 uDrift; uniform vec3 uFall; uniform vec3 uBox; uniform float uStretch;
+        attribute float corner; uniform vec3 uDrift; uniform vec3 uFall; uniform vec3 uBox; uniform float uStretch; uniform vec4 uPush;
         varying float vA;
         void main() {
           vec3 p = position * uBox + uDrift * (0.85 + 0.3 * fract(position.x * 91.0));
           p = mod(p - cameraPosition, uBox) - uBox * 0.5 + cameraPosition;
+          /* A fast dodge punches a hole in the rain. */
+          vec3 away = p - uPush.xyz; float near = length(away);
+          p += away / max(near, 0.05) * uPush.w * smoothstep(3.2, 0.2, near) * 1.7;
           vec3 dir = normalize(uFall);
           vec3 view = p - cameraPosition;
           vec3 side = normalize(cross(dir, view));
@@ -90,24 +93,30 @@ function splashes(count: number, uniforms: Record<string, THREE.IUniform>) {
 const SPARKS = 420;
 const SHARDS = 260;
 const RINGS = 8;
+const STREAKS = 150;
 
 export class Effects {
   readonly group = new THREE.Group();
   readonly drift = new THREE.Vector3();
+  /** xyz is where the air was split, w how hard. */
+  readonly push = new THREE.Vector4();
   readonly fall = new THREE.Vector3(3.2, -15, 1.1);
   private readonly uniforms: Record<string, THREE.IUniform>;
+  private readonly rainMesh: THREE.Mesh;
   private readonly clock: Weather["uTime"];
   private readonly sparks: { g: THREE.BufferGeometry; next: number };
   private readonly shards: { g: THREE.InstancedBufferGeometry; next: number };
+  private readonly streaks: { g: THREE.InstancedBufferGeometry; next: number };
   private readonly rings: { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>; age: number; size: number; life: number }[] = [];
 
   constructor(weather: Weather, drops: number) {
     this.clock = weather.uTime;
     this.uniforms = {
       ...(weather as unknown as Record<string, THREE.IUniform>),
-      uDrift: { value: this.drift }, uFall: { value: this.fall }, uStretch: { value: 0.5 }, uFocus: { value: new THREE.Vector3() },
+      uDrift: { value: this.drift }, uFall: { value: this.fall }, uStretch: { value: 0.5 }, uPush: { value: this.push }, uFocus: { value: new THREE.Vector3() },
     };
-    this.group.add(rain(drops, this.uniforms), splashes(drops > 2000 ? 260 : 140, this.uniforms));
+    this.rainMesh = rain(drops, this.uniforms);
+    this.group.add(this.rainMesh, splashes(drops > 2000 ? 260 : 140, this.uniforms));
 
     const pool = (g: THREE.BufferGeometry, n: number, sizes: Record<string, number>, instanced: boolean) => {
       for (const [name, size] of Object.entries(sizes)) {
@@ -180,6 +189,44 @@ export class Effects {
     this.shards = { g: sg, next: 0 };
     this.group.add(points, shardMesh);
 
+    const wg = new THREE.InstancedBufferGeometry();
+    const strip = new THREE.PlaneGeometry(1, 1, 14, 1).translate(0.5, 0, 0);
+    wg.index = strip.index;
+    wg.setAttribute("position", strip.attributes.position);
+    pool(wg, STREAKS, { origin: 3, vel: 3, helix: 4, born: 1, life: 1 }, true);
+    wg.instanceCount = STREAKS;
+    const windMesh = new THREE.Mesh(
+      wg,
+      new THREE.ShaderMaterial({
+        uniforms: this.uniforms,
+        /* Each streak runs along its velocity while winding round it. */
+        vertexShader: /* glsl */ `
+          attribute vec3 origin; attribute vec3 vel; attribute vec4 helix; attribute float born; attribute float life;
+          uniform float uTime; varying float vA; varying float vX;
+          vec3 path(float d, vec3 f, vec3 s, vec3 u) {
+            float a = helix.y + d * helix.w; float r = helix.x * (0.8 + d * 0.07);
+            return origin + f * d + (s * cos(a) + u * sin(a)) * r;
+          }
+          void main() {
+            float t = (uTime - born) / max(life, 0.001);
+            float reach = length(vel); vec3 f = vel / max(reach, 0.001);
+            vec3 s = normalize(cross(vec3(0.0, 1.0, 0.0), f + vec3(0.001, 0.0, 0.0))); vec3 u = cross(f, s);
+            float head = reach * (1.0 - pow(1.0 - clamp(t, 0.0, 1.0), 2.4));
+            float d = max(0.0, head - position.x * helix.z * (0.3 + t));
+            vec3 p = path(d, f, s, u); vec3 q = path(d + 0.05, f, s, u);
+            vec3 side = normalize(cross(q - p, p - cameraPosition));
+            p += side * position.y * 0.022 * sin(3.14159 * position.x); p.y = max(p.y, 0.03);
+            vA = t >= 0.0 && t < 1.0 ? sin(3.14159 * pow(t, 0.6)) * (1.0 - position.x) : 0.0; vX = position.y;
+            gl_Position = vA > 0.0 ? projectionMatrix * viewMatrix * vec4(p, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+          }`,
+        fragmentShader: `varying float vA; varying float vX; void main() { gl_FragColor = vec4(vec3(0.62, 0.86, 0.84) * vA * (1.0 - abs(vX) * 1.6) * 0.6, 1.0); ${OUTPUT} }`,
+        blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      }),
+    );
+    windMesh.frustumCulled = false;
+    this.streaks = { g: wg, next: 0 };
+    this.group.add(windMesh);
+
     const ringGeometry = new THREE.RingGeometry(0.86, 1, 48).rotateX(-Math.PI / 2);
     for (let i = 0; i < RINGS; i++) {
       const mesh = new THREE.Mesh(
@@ -225,6 +272,24 @@ export class Effects {
     for (const name of ["origin", "vel", "spin", "born", "size"]) a[name].needsUpdate = true;
   }
 
+  /** Air torn along a direction: winding streaks, spray and displaced rain. */
+  wind(at: THREE.Vector3, dx: number, dz: number, count: number, reach: number) {
+    const a = this.streaks.g.attributes as Record<string, THREE.InstancedBufferAttribute>;
+    for (let k = 0; k < count; k++) {
+      const i = this.streaks.next;
+      this.streaks.next = (i + 1) % STREAKS;
+      const back = Math.random() * 0.7;
+      a.origin.setXYZ(i, at.x - dx * back, at.y + (Math.random() - 0.5) * 0.7, at.z - dz * back);
+      const r = reach * (0.55 + Math.random() * 0.7);
+      a.vel.setXYZ(i, dx * r + (Math.random() - 0.5) * 0.5, (Math.random() - 0.3) * 0.5, dz * r + (Math.random() - 0.5) * 0.5);
+      a.helix.setXYZW(i, 0.22 + Math.random() * 0.55, Math.random() * 6.3, 1.4 + Math.random() * 2, 0.25 + Math.random() * 0.45);
+      a.born.setX(i, this.clock.value + Math.random() * 0.08);
+      a.life.setX(i, 0.35 + Math.random() * 0.35);
+    }
+    for (const name of ["origin", "vel", "helix", "born", "life"]) a[name].needsUpdate = true;
+    this.push.set(at.x, at.y, at.z, Math.max(this.push.w, Math.min(1, count / 20)));
+  }
+
   ring(at: THREE.Vector3, size: number, color: number, life = 0.45, billboard?: THREE.Camera) {
     const r = this.rings.reduce((a, b) => (b.age / b.life > a.age / a.life ? b : a));
     r.age = 0;
@@ -240,12 +305,19 @@ export class Effects {
     r.mesh.visible = true;
   }
 
+  /** Halves the drops drawn, for devices that need the fill rate back. */
+  thin(on: boolean) {
+    const g = this.rainMesh.geometry;
+    g.setDrawRange(0, on ? Math.floor(g.attributes.position.count / 6) * 3 : Infinity);
+  }
+
   update(dt: number, focus: THREE.Vector3, gust: number, timeScale: number) {
     this.fall.set(3.2 + gust * 3, -15, 1.1 + gust);
     this.drift.addScaledVector(this.fall, dt);
     /* Streaks shorten into beads as time slows. */
     this.uniforms.uStretch.value = 0.09 + 0.46 * timeScale;
     (this.uniforms.uFocus.value as THREE.Vector3).copy(focus);
+    this.push.w *= Math.exp(-3.2 * dt);
     for (const r of this.rings) {
       if (!r.mesh.visible) continue;
       r.age += dt;
@@ -254,6 +326,53 @@ export class Effects {
       r.mesh.scale.setScalar(Math.max(0.01, r.size * (1 - (1 - k) ** 3)));
       r.mesh.material.opacity = (1 - k) ** 2 * 0.55;
     }
+  }
+}
+
+/** A fading sheet swept by one limb. Newest sample first. */
+const SAMPLES = 18;
+export class Ribbon {
+  readonly mesh: THREE.Mesh;
+  private readonly p = new THREE.BufferAttribute(new Float32Array(SAMPLES * 6), 3);
+  private readonly a = new THREE.BufferAttribute(new Float32Array(SAMPLES * 2), 1);
+  private live = 0;
+
+  constructor(material: THREE.Material) {
+    const g = new THREE.BufferGeometry().setAttribute("position", this.p).setAttribute("alpha", this.a);
+    const index: number[] = [];
+    for (let i = 0; i < SAMPLES - 1; i++) index.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+    g.setIndex(index);
+    this.mesh = new THREE.Mesh(g, material);
+    this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
+  }
+
+  static material() {
+    return new THREE.ShaderMaterial({
+      vertexShader: "attribute float alpha; varying float vA; void main() { vA = alpha; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }",
+      fragmentShader: `varying float vA; void main() { gl_FragColor = vec4(vec3(0.5, 0.85, 0.8) * vA * vA * 0.4, 1.0); ${OUTPUT} }`,
+      blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    });
+  }
+
+  update(inner: THREE.Vector3, outer: THREE.Vector3, strength: number, dt: number) {
+    this.live = strength > 0.02 ? 0.5 : Math.max(0, this.live - dt);
+    const wake = !this.mesh.visible;
+    this.mesh.visible = this.live > 0;
+    if (!this.mesh.visible || dt <= 0) return;
+    const p = this.p.array as Float32Array;
+    const a = this.a.array as Float32Array;
+    p.copyWithin(6, 0, p.length - 6);
+    a.copyWithin(2, 0, a.length - 2);
+    const fade = Math.exp(-9 * dt);
+    for (let i = 2; i < a.length; i++) a[i] *= fade;
+    for (let i = 0; i < (wake ? SAMPLES : 1); i++) {
+      inner.toArray(p, i * 6);
+      outer.toArray(p, i * 6 + 3);
+      a[i * 2] = i ? 0 : strength * 0.15;
+      a[i * 2 + 1] = i ? 0 : strength;
+    }
+    this.p.needsUpdate = this.a.needsUpdate = true;
   }
 }
 

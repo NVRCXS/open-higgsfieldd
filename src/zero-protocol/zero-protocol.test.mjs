@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { circleBox, createPanels, firstHit, segmentBox, STATICS } from "./arena.ts";
+import { COMBO_LIST, MOVES, nextMove } from "./moves.ts";
 import { ALPHA_FLIGHT, BRAVO_FLIGHT, createFlight, stepFlight } from "./flight.ts";
 
 const DT = 1 / 60;
@@ -74,5 +75,45 @@ test("edge glass closes the roof on all four sides", () => {
     const z = Math.sin((a * Math.PI) / 180) * 60;
     const gap = firstHit({ x: 0, y: 1, z: 0 }, { x, y: 1, z }, panels.map((p) => ({ ...p, hx: p.hx + 0.1, hz: p.hz + 0.1 })));
     assert.ok(gap !== null, `gap at ${a}`);
+  }
+});
+
+const run = (buttons, context = "ground") => {
+  let path = "";
+  return [...buttons].map((b) => {
+    const step = nextMove(path, b, context);
+    path = step.path;
+    return step.name;
+  });
+};
+
+test("ground strings branch on Strike and Heavy, then start over", () => {
+  assert.deepEqual(run("LLLL"), ["jab", "cross", "kick", "launcher"]);
+  assert.deepEqual(run("LLLH"), ["jab", "cross", "kick", "hurricane"]);
+  assert.deepEqual(run("LLHH"), ["jab", "cross", "sweep", "axe"]);
+  assert.deepEqual(run("LHL"), ["jab", "elbow", "backfist"]);
+  assert.deepEqual(run("LHH"), ["jab", "elbow", "palms"]);
+  assert.deepEqual(run("LLLLL").at(-1), "jab");
+});
+
+test("a launch opens a fresh air string, and landing closes it", () => {
+  const launch = nextMove("LLL", "L", "ground");
+  const first = nextMove(launch.path, "L", "air");
+  assert.equal(first.name, "airOne");
+  assert.equal(nextMove(first.path, "H", "air").name, "slam");
+  assert.equal(nextMove(first.path, "L", "ground").name, "jab");
+  assert.deepEqual(run("LLLL", "air"), ["airOne", "airTwo", "airThree", "slam"]);
+});
+
+test("every move is reachable, lands before it can be cancelled, and is listed if named", () => {
+  const seen = new Set(["finisher"]);
+  for (const context of ["ground", "air", "dodge", "sprint"]) {
+    for (let n = 0; n < 16; n++) run(n.toString(2).padStart(4, "0").replace(/0/g, "L").replace(/1/g, "H"), context).forEach((m) => seen.add(m));
+  }
+  const listed = COMBO_LIST.map(([names]) => names).join();
+  for (const [key, move] of Object.entries(MOVES)) {
+    assert.ok(seen.has(key), `${key} unreachable`);
+    assert.ok(move.hits.at(-1) < move.cancel, key);
+    if (move.name && key !== "finisher") assert.ok(listed.includes(move.name), `${move.name} not listed`);
   }
 });

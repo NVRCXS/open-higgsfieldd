@@ -90,27 +90,27 @@ export interface Point3 {
   z: number;
 }
 
+/* Slab test state. Module-level so the hot path allocates nothing. */
+let enter = 0;
+let leave = 1;
+function slab(o: number, d: number, lo: number, hi: number) {
+  if (Math.abs(d) < 1e-9) return o >= lo && o <= hi;
+  const p = (lo - o) / d;
+  const q = (hi - o) / d;
+  enter = Math.max(enter, Math.min(p, q));
+  leave = Math.min(leave, Math.max(p, q));
+  return enter <= leave;
+}
+
 /** Fraction along a→b at which the segment enters the box, or null. */
 export function segmentBox(a: Point3, b: Point3, box: Box): number | null {
-  let t0 = 0;
-  let t1 = 1;
-  const axes = [
-    [a.x, b.x - a.x, box.x - box.hx, box.x + box.hx],
-    [a.y, b.y - a.y, 0, box.h],
-    [a.z, b.z - a.z, box.z - box.hz, box.z + box.hz],
-  ];
-  for (const [o, d, lo, hi] of axes) {
-    if (Math.abs(d) < 1e-9) {
-      if (o < lo || o > hi) return null;
-      continue;
-    }
-    const near = Math.min((lo - o) / d, (hi - o) / d);
-    const far = Math.max((lo - o) / d, (hi - o) / d);
-    t0 = Math.max(t0, near);
-    t1 = Math.min(t1, far);
-    if (t0 > t1) return null;
-  }
-  return t0;
+  enter = 0;
+  leave = 1;
+  return slab(a.x, b.x - a.x, box.x - box.hx, box.x + box.hx) &&
+    slab(a.y, b.y - a.y, 0, box.h) &&
+    slab(a.z, b.z - a.z, box.z - box.hz, box.z + box.hz)
+    ? enter
+    : null;
 }
 
 export function firstHit(a: Point3, b: Point3, boxes: readonly Box[]): number | null {

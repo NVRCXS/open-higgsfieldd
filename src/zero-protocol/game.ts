@@ -6,13 +6,15 @@ import type { Contact } from "./arena";
 import { Sound } from "./audio";
 import { HANDOVER, INTRO_LENGTH, LINES, sampleIntro } from "./cinematic";
 import { City, createWeather } from "./city";
-import { Effects } from "./effects";
+import { Effects, Ribbon } from "./effects";
 import { CLIPS, Fighter } from "./fighter";
 import type { ClipName, Role } from "./fighter";
 import { ALPHA_FLIGHT, BRAVO_FLIGHT } from "./flight";
 import { Helicopter } from "./helicopter";
 import { Hud } from "./hud";
 import { Input } from "./input";
+import { MOVES, nextMove } from "./moves";
+import type { Context, Move } from "./moves";
 import type { Action } from "./input";
 import { angleTo, box, clamp01, damp, glowLevel, glowSprite, radialTexture, smooth } from "./parts";
 import { Rooftop } from "./rooftop";
@@ -32,6 +34,8 @@ interface Enemy {
   vz: number;
   cooldown: number;
   orbit: number;
+  /** Seconds of lightened gravity left, so juggles hang. */
+  float: number;
   /** Obstacles already bounced off during this knockdown. */
   bounced: boolean;
   lastX: number;
@@ -40,26 +44,24 @@ interface Enemy {
   laser: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
 }
 
-interface Move {
+/** Escapes. Which one plays depends on the push relative to your opponent. */
+interface Dodge {
   clip: ClipName;
-  hitAt: number;
-  /** Fraction of the clip after which the next input may take over. */
-  cancel: number;
-  damage: number;
-  knock: number;
-  lift: number;
-  reach: number;
-  heavy?: boolean;
+  length: number;
+  speed: number;
+  hop: number;
+  flip: number;
+  roll: number;
 }
+const DODGES = {
+  back: { clip: "backflip", length: 0.58, speed: 8.5, hop: 1.1, flip: -1, roll: 0 },
+  left: { clip: "aerial", length: 0.52, speed: 9, hop: 0.75, flip: 0, roll: -1 },
+  right: { clip: "aerial", length: 0.52, speed: 9, hop: 0.75, flip: 0, roll: 1 },
+  forward: { clip: "roll", length: 0.48, speed: 11, hop: -0.42, flip: 1, roll: 0 },
+  wall: { clip: "backflip", length: 0.8, speed: 9.5, hop: 2.3, flip: -1, roll: 0 },
+} satisfies Record<string, Dodge>;
 
-const CHAIN: Move[] = [
-  { clip: "jab", hitAt: 0.09, cancel: 0.16, damage: 9, knock: 2.2, lift: 0, reach: 1.9 },
-  { clip: "cross", hitAt: 0.11, cancel: 0.2, damage: 11, knock: 2.6, lift: 0, reach: 1.9 },
-  { clip: "kick", hitAt: 0.18, cancel: 0.3, damage: 14, knock: 3.6, lift: 0, reach: 2.2 },
-  { clip: "launcher", hitAt: 0.2, cancel: 0.4, damage: 20, knock: 8.5, lift: 5, reach: 2, heavy: true },
-];
-const HEAVY: Move = { clip: "heavy", hitAt: 0.31, cancel: 0.55, damage: 30, knock: 13, lift: 3.4, reach: 2.4, heavy: true };
-const FINISHER: Move = { clip: "finisher", hitAt: 0.36, cancel: 0.85, damage: 45, knock: 15, lift: 5, reach: 5.5, heavy: true };
+const LIMBS = ["foreL", "foreR", "shinL", "shinR"] as const;
 
 const STATS: Record<EnemyRole, { hp: number; speed: number; damage: number; windup: number; scale: number }> = {
   agent: { hp: 48, speed: 3.9, damage: 9, windup: 0.55, scale: 1 },
@@ -102,10 +104,9 @@ export class Game {
   private readonly roof: Rooftop;
   private readonly fx: Effects;
   private readonly storm = new THREE.DirectionalLight(0xbfdcff, 0);
-  private readonly player = new Fighter("operative", 1.02);
+  private readonly player = new Fighter("operative", 1.02, matchMedia("(pointer: coarse)").matches ? 0.75 : 1);
   private readonly enemies: Enemy[] = [];
   private readonly bullets: { mesh: THREE.Mesh; vx: number; vz: number; life: number; near: boolean }[] = [];
-  private readonly mobile = matchMedia("(pointer: coarse)").matches;
   private readonly calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   private state: "title" | "intro" | "play" | "paused" | "won" | "lost" = "title";
@@ -113,7 +114,16 @@ export class Game {
   private raf = 0;
   private last = 0;
   private frameCount = 0;
-  private slowFrames = 0;
+  private readonly mobile = matchMedia("(pointer: coarse)").matches;
+  private readonly baseRatio = Math.min(devicePixelRatio, 1.75);
+  private bloom = true;
+  private tier = 0;
+  private goodTier = 0;
+  private misses = 0;
+  private settled = false;
+  private frameTime = 1 / 60;
+  private judgeIn = 2;
+  private tierTime = 1;
   private pixelRatio = 1;
   private introTime = 0;
   private introLine = 0;
@@ -128,9 +138,17 @@ export class Game {
   private pvz = 0;
   private move: Move | null = null;
   private moveTime = 0;
-  private struck = false;
+  /** How many of the current move's blows have landed. */
+  private struck = 0;
   private target: Enemy | null = null;
-  private chain = 0;
+  private path = "";
+  private pvy = 0;
+  private falling = false;
+  private sinceDodge = 9;
+  private run = 0;
+  private rush = 0;
+  private dodgeKind: Dodge = DODGES.back;
+  private ribbons: Ribbon[] = [];
   private chainTimer = 0;
   private buffered: Action | null = null;
   private bufferTime = 0;
@@ -176,7 +194,7 @@ export class Game {
     r.toneMappingExposure = 1.15;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
-    this.pixelRatio = Math.min(devicePixelRatio, this.mobile ? 1.75 : 2);
+    this.pixelRatio = this.baseRatio;
 
     glowLevel.value = this.mobile ? 0.4 : 1;
     this.city = new City(this.weather);
@@ -201,6 +219,9 @@ export class Game {
     this.storm.position.set(-20, 60, -40);
     this.scene.add(new THREE.HemisphereLight(0x7f9fa6, 0x141a18, 0.9), rimGreen, rimWarm, this.storm);
     this.scene.add(this.city.group, this.roof.group, this.fx.group, this.player.root);
+    const ribbon = Ribbon.material();
+    this.ribbons = LIMBS.map(() => new Ribbon(ribbon));
+    this.scene.add(...this.ribbons.map((n) => n.mesh));
 
     const shadowSize = this.mobile ? 512 : 1024;
     this.helicopters = [
@@ -217,7 +238,7 @@ export class Game {
     const dot = radialTexture([[0, "#fff"], [0.3, "rgba(255,255,255,.7)"], [1, "transparent"]]);
     const laserGeometry = new THREE.BoxGeometry(0.018, 0.018, 1).translate(0, 0, 0.5);
     for (const role of POOL) {
-      const body = new Fighter(role, STATS[role].scale);
+      const body = new Fighter(role, STATS[role].scale, this.mobile ? 0.5 : 0.7);
       const mark = glowSprite(dot, 0xff3a20, 0.55);
       mark.material.depthTest = false;
       const laser = new THREE.Mesh(
@@ -226,7 +247,7 @@ export class Game {
       );
       mark.visible = laser.visible = false;
       this.scene.add(body.root, mark, laser);
-      this.enemies.push({ body, role, state: "gone", t: 0, hp: 0, vx: 0, vy: 0, vz: 0, cooldown: 0, orbit: 1, bounced: false, lastX: 0, lastZ: 0, mark, laser });
+      this.enemies.push({ body, role, state: "gone", t: 0, hp: 0, vx: 0, vy: 0, vz: 0, cooldown: 0, orbit: 1, float: 0, bounced: false, lastX: 0, lastZ: 0, mark, laser });
     }
     const tracer = new THREE.MeshBasicMaterial({ color: 0xffd9a0, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false });
     for (let i = 0; i < BULLETS; i++) {
@@ -251,7 +272,10 @@ export class Game {
     this.hud.state("title");
     this.hud.panel("Zero Protocol", "Three waves of agents hold the roof of Kairos Tower. Land ten hits without a break to unleash a finisher.", "Start mission");
     this.resize();
-    if (!this.mobile) void this.enableBloom();
+    /* Build every shader now, hidden effects included, so no first punch,
+       shard or bullet ever stalls a frame. */
+    if (this.mobile) r.compile(this.scene, this.camera);
+    else void this.enableBloom();
     this.raf = requestAnimationFrame(this.loop);
   }
 
@@ -271,6 +295,9 @@ export class Game {
     this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.34, 0.4, 0.85));
     this.composer.addPass(new OutputPass());
     this.resize();
+    this.renderer.setRenderTarget(target);
+    this.renderer.compile(this.scene, this.camera);
+    this.renderer.setRenderTarget(null);
   }
 
   private resize() {
@@ -321,17 +348,17 @@ export class Game {
     this.state = "paused";
     this.input.reset();
     this.hud.state("paused");
-    this.hud.panel("Paused", "The helicopters are holding their orbit.", "Resume");
+    this.hud.panel("Paused", `Running at ${Math.round(1 / this.frameTime)} frames per second, ${Math.round((this.pixelRatio / this.baseRatio) * 100)}% resolution.`, "Resume");
     document.exitPointerLock?.();
   }
 
   private reset() {
     Object.assign(this, {
-      hp: 100, focus: 50, bulletTime: false, pvx: 0, pvz: 0, move: null, chain: 0, chainTimer: 0, buffered: null, dodge: 0, hurtLock: 0,
+      hp: 100, focus: 50, bulletTime: false, pvx: 0, pvz: 0, move: null, path: "", pvy: 0, run: 0, rush: 0, sinceDodge: 9, chainTimer: 0, buffered: null, dodge: 0, hurtLock: 0,
       combo: 0, comboTimer: 0, best: 0, hurt: 0, slowFor: 0, hitStop: 0, cine: 0, drama: 0, wave: 0, waveGap: 0,
       camYaw: Math.PI, camPitch: 0.2, target: null,
     });
-    Object.assign(this.player, { x: PLAYER_START.x, y: 0, z: PLAYER_START.z, yaw: PLAYER_START.yaw, tip: 0, spin: 0, stance: 0 });
+    Object.assign(this.player, { x: PLAYER_START.x, y: 0, z: PLAYER_START.z, yaw: PLAYER_START.yaw, tip: 0, spin: 0, flip: 0, roll: 0, stance: 0 });
     this.player.play(null);
     this.roof.resetGlass();
     for (const b of this.bullets) b.life = 0;
@@ -351,7 +378,7 @@ export class Game {
 
   private spawn(e: Enemy, x: number, z: number, y: number) {
     Object.assign(e.body, { x, y, z, tip: 0, spin: 0, stance: 1, flash: 0, yaw: Math.atan2(this.player.x - x, this.player.z - z) });
-    Object.assign(e, { hp: STATS[e.role].hp, t: 0, vx: 0, vy: 0, vz: 0, lastX: x, lastZ: z, bounced: false, cooldown: 0.6 + Math.random() * 1.6, orbit: Math.random() > 0.5 ? 1 : -1 });
+    Object.assign(e, { hp: STATS[e.role].hp, t: 0, vx: 0, vy: 0, vz: 0, lastX: x, lastZ: z, float: 0, bounced: false, cooldown: 0.6 + Math.random() * 1.6, orbit: Math.random() > 0.5 ? 1 : -1 });
     e.state = y > 0 ? "drop" : "move";
     e.body.root.visible = true;
     e.body.play(y > 0 ? "drop" : null);
@@ -415,15 +442,38 @@ export class Game {
     this.frame(Math.min(0.05, Math.max(0, elapsed)));
   };
 
-  /** Trades resolution for frame rate when the device cannot hold 45 fps. */
+  /** Steps quality down until frames arrive on time, and keeps only the steps
+      that helped: a phone in Low Power Mode is capped at 30 whatever we cut. */
   private adapt(elapsed: number) {
-    if (this.state !== "play" || elapsed > 0.25) return;
-    this.slowFrames = Math.max(0, this.slowFrames + (elapsed > 1 / 45 ? 1 : -0.5));
-    if (this.slowFrames > 40 && this.pixelRatio > 0.85) {
-      this.pixelRatio = Math.max(0.85, this.pixelRatio * 0.85);
-      this.slowFrames = 0;
-      this.resize();
+    if (this.state !== "play" || elapsed > 0.2) return;
+    this.frameTime += (elapsed - this.frameTime) * 0.04;
+    if (this.settled) return;
+    this.judgeIn -= elapsed;
+    if (this.judgeIn > 0) return;
+    this.judgeIn = 1.6;
+    if (this.tier > this.goodTier) {
+      if (this.frameTime < this.tierTime * 0.93) {
+        this.goodTier = this.tier;
+        this.misses = 0;
+      } else if (++this.misses >= 2) {
+        this.setTier(this.goodTier);
+        this.settled = true;
+        return;
+      }
     }
+    if (this.frameTime > 1 / 55 && this.tier < 5) {
+      if (this.tier === this.goodTier) this.tierTime = this.frameTime;
+      this.setTier(this.tier + 1);
+    }
+  }
+
+  private setTier(tier: number) {
+    this.tier = tier;
+    this.bloom = tier < 1;
+    glowLevel.value = this.bloom && this.composer ? 1 : 0.4;
+    this.fx.thin(tier >= 3);
+    this.pixelRatio = Math.max(0.8, this.baseRatio * [1, 1, 0.82, 0.82, 0.68, 0.55][tier]);
+    this.resize();
   }
 
   frame(realDt: number) {
@@ -449,6 +499,7 @@ export class Game {
     for (const e of this.enemies) if (e.state !== "gone") this.stepEnemy(e, dt);
     this.stepBullets(dt);
     this.stepProps(dt);
+    this.stepWind(dt, realDt);
     if (this.state === "play") this.stepWave(dt);
 
     this.stepCamera(realDt);
@@ -457,7 +508,7 @@ export class Game {
       const interest = this.state === "title" || this.state === "intro" ? smooth(12, 17, this.introTime) * 0.8 : 0.45 + 0.3 * Math.sin(this.weather.uTime.value * 0.21 + i * 2.6);
       h.update(dt, realDt, spot, clamp01(Math.max(interest, this.drama)), this.camera.position);
       /* Phones refresh one shadow map per frame, alternating between lamps. */
-      h.spot.shadow.needsUpdate = !this.mobile || (this.frameCount + i) % 2 === 0;
+      h.spot.shadow.needsUpdate = (!this.mobile && this.tier < 2) || (this.frameCount + i) % 2 === 0;
     });
     this.roof.update(dt, this.weather.uTime.value);
     this.fx.update(dt, spot, this.gust, this.timeScale);
@@ -469,7 +520,7 @@ export class Game {
     const left = this.enemies.filter((e) => e.state !== "gone" && e.state !== "dead").length;
     this.hud.update(this.hp, this.focus, this.combo, this.finisherReady(), clamp01(this.comboTimer / COMBO_WINDOW), `Wave ${this.wave + 1} of 3, ${left} left`, clamp01((1 - this.timeScale) * 1.3), this.hurt);
 
-    if (this.composer) this.composer.render();
+    if (this.composer && this.bloom) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
   }
 
@@ -542,6 +593,7 @@ export class Game {
     this.bufferTime -= realDt;
     if (this.bufferTime <= 0) this.buffered = null;
     this.chainTimer -= dt;
+    this.sinceDodge += dt;
     this.hurtLock = Math.max(0, this.hurtLock - dt);
     this.comboTimer -= dt;
     if (this.comboTimer <= 0) this.combo = 0;
@@ -557,18 +609,31 @@ export class Game {
     if (this.move) {
       this.moveTime += dt;
       if (this.moveTime > this.move.cancel && this.buffered) this.act(this.buffered, wx, wz, wish);
-      else if (this.moveTime >= CLIPS[this.move.clip].length) this.move = null;
-    } else if (this.buffered && this.dodge <= 0 && this.hurtLock <= 0) this.act(this.buffered, wx, wz, wish);
+      else if (this.moveTime >= CLIPS[this.move.clip as ClipName].length) this.move = null;
+    } else if (this.buffered && this.dodge < (this.buffered === "dodge" ? 0.08 : 0.2) && this.hurtLock <= 0) this.act(this.buffered, wx, wz, wish);
 
     if (this.dodge > 0) {
-      this.dodge -= dt;
-      const v = 11.5 * smooth(0, 0.25, this.dodge) + 2;
+      this.dodge = Math.max(0, this.dodge - dt);
+      this.sinceDodge = 0;
+      const d = this.dodgeKind;
+      const u = 1 - this.dodge / d.length;
+      const v = d.speed * smooth(1.05, 0.55, u) + 1.5;
       this.pvx = this.dodgeX * v;
       this.pvz = this.dodgeZ * v;
+      const turn = smooth(0.04, 0.92, u) * Math.PI * 2;
+      p.flip = this.dodge > 0 ? d.flip * turn : 0;
+      p.roll = this.dodge > 0 ? d.roll * turn : 0;
+      p.y = Math.sin(u * Math.PI) * d.hop;
+      this.pvy = 0;
+      if (this.dodge === 0) {
+        p.y = 0;
+        this.fx.burst(tmp.set(p.x, 0.08, p.z), 12, 3.4, 0x9fc9c4, 0.045);
+      }
     } else if (this.move) {
       this.stepMove(this.move, dt);
     } else {
-      const speed = this.hurtLock > 0 ? 0 : 6.4;
+      this.run = wish > 0.85 && this.hurtLock <= 0 ? this.run + dt : 0;
+      const speed = this.hurtLock > 0 ? 0 : 6.4 + smooth(0.5, 1.1, this.run) * 2.4;
       const k = damp(11, dt);
       this.pvx += (wx * speed - this.pvx) * k;
       this.pvz += (wz * speed - this.pvz) * k;
@@ -579,6 +644,8 @@ export class Game {
       }
       p.spin += angleTo(p.spin, 0) * damp(16, dt);
     }
+
+    if (this.dodge <= 0 && !this.move?.air && !this.move?.hop) this.fall(dt);
 
     p.x += this.pvx * dt;
     p.z += this.pvz * dt;
@@ -625,44 +692,121 @@ export class Game {
     return e.state !== "gone" && e.state !== "dead" && e.state !== "down" && e.state !== "idle" && e.body.y < 2.2;
   }
 
+  /** Whatever left you in the air, gravity brings you down on your feet. */
+  private fall(dt: number) {
+    const p = this.player;
+    if (p.y <= 0) {
+      p.y = 0;
+      this.pvy = 0;
+      return;
+    }
+    this.pvy -= 24 * dt;
+    p.y += this.pvy * dt;
+    if (!this.falling && !this.move && p.y > 0.5) {
+      this.falling = true;
+      p.play("drop");
+    }
+    if (p.y > 0) return;
+    p.y = 0;
+    if (this.falling) p.play("land");
+    this.falling = false;
+    this.fx.ring(tmp.set(p.x, 0.05, p.z), 1.4, 0x9fc9c0, 0.35);
+    this.fx.burst(tmp, 14, 3.5, 0x9fc9c4, 0.045);
+    this.sound?.play("land");
+  }
+
+  /** Launched enemy close enough to follow up. */
+  private aloft() {
+    const p = this.player;
+    let best: Enemy | null = null;
+    let near = 5.5;
+    for (const e of this.enemies) {
+      if (e.state !== "knocked" || e.body.y < 0.6 || e.body.y > 6 || Math.max(Math.abs(e.body.x), Math.abs(e.body.z)) > ROOF_HALF - 1) continue;
+      const d = Math.hypot(e.body.x - p.x, e.body.z - p.z);
+      if (d < near) {
+        near = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  private evade(wx: number, wz: number, wish: number) {
+    const p = this.player;
+    this.move = null;
+    this.falling = false;
+    p.spin = p.flip = p.roll = 0;
+    const foe = this.pick(0, 0, 9);
+    if (foe) p.yaw = Math.atan2(foe.body.x - p.x, foe.body.z - p.z);
+    let a = wish > 0.1 ? Math.atan2(wx, wz) : p.yaw + Math.PI;
+    let kind: Dodge = DODGES.forward;
+    if (foe || wish <= 0.1) {
+      const off = angleTo(p.yaw, a);
+      if (Math.abs(off) > 2.2) kind = DODGES.back;
+      /* Positive yaw turns to the character's left. */
+      else if (Math.abs(off) > 0.8) kind = off > 0 ? DODGES.left : DODGES.right;
+    } else p.yaw = a;
+    /* Into machinery: run up it and flip off over whoever is behind. */
+    const wall = STATICS.find((b) => b.h > 1.4 && circleBox(p.x + Math.sin(a) * 0.9, p.z + Math.cos(a) * 0.9, 0.45, b));
+    if (wall) {
+      kind = DODGES.wall;
+      p.yaw = a;
+      a += Math.PI;
+      this.fx.burst(tmp.set(p.x - Math.sin(a) * 0.5, 0.9, p.z - Math.cos(a) * 0.5), 14, 4, SPARK, 0.09);
+      this.sound?.play("land");
+    } else if (kind === DODGES.forward) p.yaw = a;
+    this.dodgeKind = kind;
+    this.dodge = kind.length;
+    this.dodgeX = Math.sin(a);
+    this.dodgeZ = Math.cos(a);
+    this.run = 0;
+    this.rush = 1;
+    p.play(kind.clip);
+    this.sound?.play("dodge");
+    this.fx.wind(tmp.set(p.x, 1, p.z), this.dodgeX, this.dodgeZ, 26, 5.2);
+    this.fx.ring(tmp.set(p.x, 0.05, p.z), 2.1, 0x9fd8d0, 0.4);
+    this.fx.burst(tmp.set(p.x, 0.1, p.z), 18, 4.2, 0x9fc9c4, 0.045, tmp2.set(-this.dodgeX, 0.35, -this.dodgeZ));
+  }
+
   private act(action: Action, wx: number, wz: number, wish: number) {
     const p = this.player;
     this.buffered = null;
-    if (action === "dodge") {
-      this.move = null;
-      p.spin = 0;
-      this.dodge = 0.42;
-      const a = wish > 0.1 ? Math.atan2(wx, wz) : p.yaw + Math.PI;
-      this.dodgeX = Math.sin(a);
-      this.dodgeZ = Math.cos(a);
-      if (wish > 0.1) p.yaw = a;
-      p.play("dodge");
-      this.sound?.play("dodge");
-      return;
-    }
-    let move = HEAVY;
+    if (action === "dodge") return this.evade(wx, wz, wish);
+    const aloft = this.aloft();
+    const context: Context =
+      this.sinceDodge < 0.3 ? "dodge" : aloft && this.chainTimer > 0 ? "air" : this.run > 0.7 ? "sprint" : "ground";
+    if (this.chainTimer <= 0) this.path = "";
+    const step = nextMove(this.path, action === "attack" ? "L" : "H", context);
+    let move: Move = MOVES[step.name];
+    this.path = step.path;
     /* A cleave can jump past ten, so count tens rather than match a number. */
-    if (this.finisherReady() && this.pick(wx, wz, 8)) {
+    if (context !== "air" && this.finisherReady() && this.pick(wx, wz, 8)) {
       this.spent = this.tens();
-      move = FINISHER;
+      move = MOVES.finisher;
+      this.path = "";
       this.cine = 1.5;
       this.cineSide = Math.random() > 0.5 ? 1 : -1;
       this.slow(0.32, 0.95);
       this.sound?.play("slow");
-    } else if (action === "attack") {
-      this.chain = this.chainTimer > 0 ? (this.chain + 1) % CHAIN.length : 0;
-      move = CHAIN[this.chain];
     }
     this.move = move;
     this.moveTime = 0;
-    this.struck = false;
+    this.struck = 0;
     this.chainTimer = 0.95;
-    p.spin = 0;
-    this.target = this.pick(wx, wz, move === HEAVY ? 6 : 8);
+    this.dodge = 0;
+    this.falling = false;
+    p.spin = p.flip = p.roll = 0;
+    if (p.y < 0) p.y = 0;
+    this.target = context === "air" ? aloft : this.pick(wx, wz, move.range ?? 7);
     if (this.target) p.yaw = Math.atan2(this.target.body.x - p.x, this.target.body.z - p.z);
     else if (wish > 0.1) p.yaw = Math.atan2(wx, wz);
-    p.play(move.clip);
-    this.sound?.play("swing");
+    if (move.range) {
+      this.rush = 1;
+      this.fx.wind(tmp.set(p.x, 1, p.z), Math.sin(p.yaw), Math.cos(p.yaw), 20, 6);
+    }
+    this.run = 0;
+    p.play(move.clip as ClipName);
+    this.sound?.play(move.range || move.flip ? "dodge" : "swing");
   }
 
   private tens() {
@@ -675,35 +819,46 @@ export class Game {
 
   private stepMove(move: Move, dt: number) {
     const p = this.player;
-    const before = this.moveTime < move.hitAt;
+    const t = this.moveTime;
     let v = 0;
-    if (before) {
+    if (t < move.hits[0]) {
       /* Close the gap so the blow lands exactly at reach. */
       if (this.target) {
         const dx = this.target.body.x - p.x;
         const dz = this.target.body.z - p.z;
-        const gap = Math.hypot(dx, dz) - 1.15;
+        const gap = Math.hypot(dx, dz) - (move.air ? 0.85 : 1.15);
         p.yaw = Math.atan2(dx, dz);
-        v = Math.max(0, Math.min(26, gap / Math.max(0.03, move.hitAt - this.moveTime)));
-      } else v = 3.5;
-    }
+        v = Math.max(0, Math.min(move.range ? 38 : 26, gap / Math.max(0.03, move.hits[0] - t)));
+      } else v = move.range ? 11 : 3.5;
+    } else if (move.range) v = 5 * smooth(move.cancel, move.hits[0], t);
     this.pvx = Math.sin(p.yaw) * v;
     this.pvz = Math.cos(p.yaw) * v;
-    if (move === FINISHER) p.spin = smooth(0.12, 0.7, this.moveTime) * Math.PI * 4;
-    else if (move.clip === "kick") p.spin = smooth(0, 0.34, this.moveTime) * -Math.PI * 2;
-    if (move === FINISHER) p.y = Math.sin(clamp01((this.moveTime - 0.1) / 0.6) * Math.PI) * 1.1;
-    if (!this.struck && this.moveTime >= move.hitAt) {
-      this.struck = true;
-      this.strike(move);
+    if (move.spin) p.spin = smooth(0.02, move.cancel * 0.95, t) * Math.PI * 2 * move.spin;
+    /* Forward flips land the blow upright; back flips carry through it. */
+    if (move.flip) p.flip = smooth(0.02, move.flip > 0 ? move.hits[0] : move.cancel + 0.08, t) * Math.PI * 2 * move.flip;
+    this.pvy = 0;
+    if (move.air) {
+      const goal = move.lift < 0 && this.struck ? 0 : Math.max(0.35, (this.target?.body.y ?? p.y) - 0.15);
+      p.y += (goal - p.y) * damp(move.lift < 0 && this.struck ? 14 : 22, dt);
+    } else if (move.hop) p.y = Math.sin(clamp01(t / (move.cancel + 0.08)) * Math.PI) * move.hop;
+    while (this.struck < move.hits.length && t >= move.hits[this.struck]) {
+      this.struck++;
+      this.strike(move, this.struck === move.hits.length);
     }
-    if (this.moveTime + dt >= CLIPS[move.clip].length) p.y = 0;
+    if (t + dt >= CLIPS[move.clip as ClipName].length) {
+      p.spin = p.flip = 0;
+      if (move.hop) p.y = 0;
+    }
   }
 
-  private strike(move: Move) {
+  private strike(move: Move, last: boolean) {
     const p = this.player;
     const fx = Math.sin(p.yaw);
     const fz = Math.cos(p.yaw);
-    const wide = move === FINISHER;
+    const wide = !!move.wide;
+    const finisher = move === MOVES.finisher;
+    /* Early blows of a flurry hold people in place for the last one. */
+    const blow: Move = last ? move : { ...move, heavy: false, lift: 0, knock: 1.2 };
     const inArc = (x: number, z: number, extra = 0) => {
       const dx = x - p.x;
       const dz = z - p.z;
@@ -712,14 +867,17 @@ export class Game {
     };
     let landed = 0;
     for (const e of this.enemies) {
-      if (!this.hittable(e) || !inArc(e.body.x, e.body.z)) continue;
+      if (move.air ? e.state !== "knocked" && !(move.lift < 0 && this.hittable(e)) : !this.hittable(e)) continue;
+      if (!inArc(e.body.x, e.body.z)) continue;
       /* Light blows are single-target; heavies cleave. */
-      if (!move.heavy && this.target && e !== this.target) continue;
+      if (!move.heavy && !wide && this.target && e !== this.target) continue;
       landed++;
-      this.hitEnemy(e, move);
+      this.hitEnemy(e, blow);
     }
+    if (landed && last && move.name) this.hud.move(move.name);
+    if (move.heavy) this.fx.wind(tmp.set(p.x, p.y + 1.1, p.z), fx, fz, wide ? 22 : 9, wide ? 2.4 : 3.2);
     for (const prop of this.roof.props) {
-      if (!inArc(prop.x, prop.z, prop.r)) continue;
+      if (p.y > 1.2 || !inArc(prop.x, prop.z, prop.r)) continue;
       const d = Math.hypot(prop.x - p.x, prop.z - p.z) || 1;
       const k = (move.heavy ? 8 : 4) / prop.mass;
       this.shove(prop, wide ? ((prop.x - p.x) / d) * k : fx * k, wide ? ((prop.z - p.z) / d) * k : fz * k);
@@ -727,12 +885,13 @@ export class Game {
       this.sound?.play("clang");
     }
     this.roof.panels.forEach((g, i) => {
-      if (g.broken || !(move.heavy || wide)) return;
-      if (circleBox(p.x + (wide ? 0 : fx * 1.1), p.z + (wide ? 0 : fz * 1.1), wide ? 4 : 0.9, g)) this.breakGlass(i, fx * 5, fz * 5);
+      if (g.broken || !move.heavy || p.y > 1.5) return;
+      const r = finisher ? 4 : wide ? 1.8 : 0.9;
+      if (circleBox(p.x + (wide ? 0 : fx * 1.1), p.z + (wide ? 0 : fz * 1.1), r, g)) this.breakGlass(i, fx * 5, fz * 5);
     });
-    if (wide) {
-      this.fx.ring(tmp.set(p.x, 0.06, p.z), 6.5, MINT, 0.6);
-      this.fx.ring(tmp.set(p.x, 0.5, p.z), 4.5, 0xffffff, 0.4);
+    if (finisher || move.lift < 0) {
+      this.fx.ring(tmp.set(p.x, 0.06, p.z), finisher ? 6.5 : 4, MINT, 0.6);
+      this.fx.ring(tmp.set(p.x, 0.5, p.z), finisher ? 4.5 : 2.6, 0xffffff, 0.4);
       this.shake = 0.5;
       this.sound?.play("finisher");
     } else if (!landed && move.heavy) {
@@ -743,6 +902,26 @@ export class Game {
         this.shake = 0.2;
       }
     }
+  }
+
+  /** Trails, slipstream and rush fade with real time so slow motion shows them off. */
+  private stepWind(dt: number, realDt: number) {
+    const p = this.player;
+    this.rush = Math.max(0, this.rush - realDt * 1.7);
+    const fast = Math.hypot(this.pvx, this.pvz);
+    this.hud.rush(this.calm ? 0 : clamp01(Math.max(this.rush, smooth(7.2, 9, fast) * 0.45)));
+    if ((this.dodge > 0.1 || (this.run > 0.8 && fast > 7)) && Math.random() < dt * 26) {
+      this.fx.wind(tmp.set(p.x, p.y + 1, p.z), this.pvx / fast, this.pvz / fast, this.dodge > 0 ? 4 : 2, 2.4);
+    }
+    const clip = this.move?.clip ?? "";
+    const kicking = /kick|knee|sweep|axe|hurricane|slide|airThree|finisher/i.test(clip);
+    const all = this.dodge > 0 || !!this.move?.flip;
+    LIMBS.forEach((name, i) => {
+      const leg = i > 1;
+      const strength = all ? 0.75 : this.move && leg === kicking ? 0.9 : 0;
+      if (strength || this.ribbons[i].mesh.visible) p.limb(name, tmp, tmp2);
+      this.ribbons[i].update(tmp, tmp2, strength, dt);
+    });
   }
 
   private hitEnemy(e: Enemy, move: Move) {
@@ -768,9 +947,14 @@ export class Game {
 
     const last = e.hp <= 0 && !this.enemies.some((o) => o !== e && o.hp > 0 && o.state !== "gone" && o.state !== "dead");
     if (last) this.slow(0.2, 1.3);
-    else if (this.combo > 10 && move.heavy && move !== FINISHER) this.slow(0.35, 0.35);
+    else if (this.combo > 10 && move.heavy && move !== MOVES.finisher) this.slow(0.35, 0.35);
     const heavyset = e.role === "enforcer" && e.hp > 0 && !move.heavy;
-    if (e.hp <= 0 || move.lift > 0) this.knock(e, (dx / d) * Math.max(6, move.knock), Math.max(2.6, move.lift), (dz / d) * Math.max(6, move.knock));
+    if (move.air || move.launch) {
+      /* Straight up and hanging, square in front of you for the next blow. */
+      e.float = move.lift < 0 ? 0 : 0.9;
+      /* Each air blow lifts less, so a juggle never climbs out of frame. */
+      this.knock(e, (dx / d) * move.knock, move.lift || Math.max(0.8, 3.4 - e.body.y), (dz / d) * move.knock);
+    } else if (e.hp <= 0 || move.lift > 0) this.knock(e, (dx / d) * Math.max(6, move.knock), Math.max(2.6, move.lift), (dz / d) * Math.max(6, move.knock));
     else if (!heavyset) {
       e.state = "stagger";
       e.t = 0;
@@ -798,6 +982,8 @@ export class Game {
   private damagePlayer(amount: number, fromX: number, fromZ: number) {
     if (this.state !== "play") return;
     const p = this.player;
+    /* Nothing on the ground reaches you mid-leap. */
+    if (p.y > 0.8 && this.dodge <= 0) return;
     if (this.dodge > 0.06) {
       this.focus = Math.min(100, this.focus + 25);
       this.slow(0.22, 0.75);
@@ -805,7 +991,7 @@ export class Game {
       this.hud.line("Perfect dodge", 1);
       return;
     }
-    if (this.move === FINISHER) return;
+    if (this.move === MOVES.finisher) return;
     this.hp = Math.max(0, this.hp - amount);
     this.combo = 0;
     this.hurt = 1;
@@ -818,7 +1004,7 @@ export class Game {
     if (this.hp <= 0) return this.finish(false);
     if (!this.move?.heavy) {
       this.move = null;
-      p.y = p.spin = 0;
+      p.spin = p.flip = p.roll = 0;
       this.hurtLock = 0.3;
       p.play(Math.random() > 0.5 ? "staggerA" : "staggerB");
     }
@@ -888,12 +1074,17 @@ export class Game {
         }
         break;
       case "knocked": {
-        e.vy -= 15 * dt;
+        e.float = Math.max(0, e.float - dt);
+        e.vy -= (e.float > 0 && e.vy < 3 ? 6 : 17) * dt;
         b.y += e.vy * dt;
         b.tip += (-Math.PI / 2 - b.tip) * damp(6, dt);
         const over = Math.max(Math.abs(b.x), Math.abs(b.z)) > ROOF_HALF + 0.3;
         if (b.y <= 0 && !over) {
           b.y = 0;
+          if (e.vy < -12) {
+            this.fx.ring(tmp.set(b.x, 0.05, b.z), 2.6, 0xffd09a, 0.4);
+            this.shake = Math.max(this.shake, 0.35);
+          }
           if (e.vy < -4) {
             e.vy *= -0.25;
             this.impact(tmp.set(b.x, 0.1, b.z), 0x8fb5ae, 10);
@@ -1249,7 +1440,7 @@ export class Game {
       this.camPitch += ((0.2 - this.drama * 0.2) - this.camPitch) * damp(0.9, realDt);
     }
 
-    const goal = tmp.set(p.x, 1.45 + p.y * 0.5, p.z);
+    const goal = tmp.set(p.x, 1.45 + Math.max(0, p.y) * 0.65, p.z);
     if (this.target && this.move && this.hittable(this.target)) goal.lerp(tmp2.set(this.target.body.x, 1.35, this.target.body.z), 0.35);
     this.focusPoint.lerp(goal, damp(9, realDt));
 
@@ -1271,7 +1462,7 @@ export class Game {
     const c = this.camera;
     c.position.set(ox + dirX * this.boom, Math.max(0.35, oy + Math.sin(pitch) * this.boom), oz + dirZ * this.boom);
     lookAt.set(ox, oy - 0.1 + this.drama * 0.35, oz);
-    let fov = 58 + this.drama * 9 - cine * 12 + (this.bulletTime ? 5 : 0);
+    let fov = 58 + this.drama * 9 - cine * 12 + (this.bulletTime ? 5 : 0) + (this.calm ? 0 : this.rush * 9);
 
     if (this.introTime < INTRO_LENGTH) {
       const k = smooth(INTRO_LENGTH - HANDOVER, INTRO_LENGTH, this.introTime);

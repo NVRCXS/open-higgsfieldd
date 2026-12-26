@@ -1,3 +1,5 @@
+import { COMBO_LIST } from "./moves";
+
 import "./zero-protocol.css";
 
 /* The interface is plain DOM over the canvas, owned by the game so the page
@@ -5,6 +7,7 @@ import "./zero-protocol.css";
 
 const TEMPLATE = `
 <canvas class="zp-canvas" tabindex="0" aria-label="Zero Protocol, a third-person rooftop combat game"></canvas>
+<div class="zp-rush" aria-hidden="true"></div>
 <div class="zp-tint" aria-hidden="true"></div>
 <div class="zp-bars" aria-hidden="true"></div>
 <div class="zp-hud">
@@ -14,6 +17,7 @@ const TEMPLATE = `
   </div>
   <div class="zp-wave"></div>
   <div class="zp-combo" aria-hidden="true"><b></b><span></span></div>
+  <div class="zp-move" aria-hidden="true"></div>
   <div class="zp-stick" aria-hidden="true"><i></i></div>
   <div class="zp-pad">
     <button type="button" data-act="focus">Focus</button>
@@ -40,6 +44,11 @@ const TEMPLATE = `
     <div><dt>Dodge</dt><dd>Space</dd></div>
     <div><dt>Focus (bullet time)</dt><dd>Shift or F</dd></div>
   </dl>
+  <details class="zp-moves">
+    <summary>Combo list</summary>
+    <p>L is Strike, H is Heavy. Dodge back to backflip, sideways to cartwheel, forward to roll.</p>
+    <dl>${COMBO_LIST.map(([name, how]) => `<div><dt>${name}</dt><dd>${how}</dd></div>`).join("")}</dl>
+  </details>
 </div>`;
 
 export type HudState = "title" | "intro" | "play" | "paused" | "over";
@@ -51,6 +60,9 @@ export class Hud {
   private readonly combo: HTMLElement;
   private readonly health: HTMLElement;
   private readonly focus: HTMLElement;
+  private readonly rushEl: HTMLElement;
+  private readonly waveEl: HTMLElement;
+  private slowKey = "";
   private readonly last = new Map<HTMLElement, string>();
   private lineTimer = 0;
 
@@ -64,6 +76,8 @@ export class Hud {
     this.combo = this.find(".zp-combo");
     this.health = this.find(".zp-health");
     this.focus = this.find(".zp-focus");
+    this.rushEl = this.find(".zp-rush");
+    this.waveEl = this.find(".zp-wave");
   }
 
   private find(selector: string) {
@@ -98,6 +112,24 @@ export class Hud {
     if (text) this.lineTimer = window.setTimeout(() => el.classList.remove("on"), seconds * 1000);
   }
 
+  /** Names the combo that just landed. */
+  move(name: string) {
+    const el = this.find(".zp-move");
+    el.textContent = name;
+    el.getAnimations().forEach((a) => a.cancel());
+    el.animate(
+      [{ opacity: 0, transform: "translateX(24px)" }, { opacity: 1, transform: "none", offset: 0.12 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }],
+      { duration: 1100, easing: "ease-out" },
+    );
+  }
+
+  rush(v: number) {
+    const s = v.toFixed(2);
+    if (this.last.get(this.rushEl) === s) return;
+    this.last.set(this.rushEl, s);
+    this.rushEl.style.opacity = s;
+  }
+
   private meter(el: HTMLElement, value: number) {
     const v = String(Math.round(value));
     if (this.last.get(el) === v) return;
@@ -123,14 +155,18 @@ export class Hud {
         count.animate([{ transform: "scale(1.5)" }, { transform: "none" }], { duration: 160, easing: "ease-out" });
       }
     }
-    this.combo.style.setProperty("--left", comboLeft.toFixed(2));
-    const waveEl = this.find(".zp-wave");
+    if (combo > 1) this.combo.style.setProperty("--left", comboLeft.toFixed(2));
+    const { waveEl } = this;
     if (this.last.get(waveEl) !== wave) {
       this.last.set(waveEl, wave);
       waveEl.textContent = wave;
     }
-    this.root.style.setProperty("--slow", slow.toFixed(2));
-    this.root.style.setProperty("--hurt", hurt.toFixed(2));
+    /* Restyling a full-screen gradient is not free: only when it changed. */
+    const tint = `${slow.toFixed(1)} ${hurt.toFixed(1)}`;
+    if (tint === this.slowKey) return;
+    this.slowKey = tint;
+    this.root.style.setProperty("--slow", slow.toFixed(1));
+    this.root.style.setProperty("--hurt", hurt.toFixed(1));
   }
 
   muted(muted: boolean) {
