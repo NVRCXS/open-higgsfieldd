@@ -42,7 +42,7 @@ export const LADDER: Round[] = [
 ];
 
 /** How many share the roof at once; the rest leap in as places open. */
-export const together = (round: number) => 3 + round;
+export const together = (round: number) => Math.min(6, 2 + Math.ceil(round / 2));
 
 /** Who answers when the boss calls, as his second and third phases begin. */
 export const GUARDS: Record<2 | 3, EnemyRole[]> = { 2: [W, W, W, G], 3: [E, W, E, W, G] };
@@ -62,7 +62,7 @@ export function difficulty(round: number) {
     /** Seconds of warning shrink, but never below what a person can react to. */
     windup: 1.15 - k * 0.35,
     /** How many may be mid-attack at once. */
-    attackers: 1 + Math.floor(k * 3.99),
+    attackers: 1 + Math.floor(k * 2.99),
     shooters: round < 5 ? 1 : 2,
     block: 0.06 + k * 0.3,
     dodge: 0.03 + k * 0.25,

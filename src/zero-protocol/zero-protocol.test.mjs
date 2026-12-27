@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -155,4 +156,22 @@ test("the finisher fits the moment and does not repeat", () => {
   assert.equal(pick({ round: 1, armed: true, wall: true, crowd: 4, bulletTime: true }), "martial");
   assert.equal(pick({ ammo: 0, distance: 8 }), null);
   assert.equal(pick({ bossOpen: true, distance: 9 }), "ultimate");
+});
+
+test("every captured move has its take, with a frame for each blow", async () => {
+  const bytes = await readFile(new URL("../../public/zero-protocol/cast/motion.zpc", import.meta.url));
+  const size = bytes.readUInt32LE(0);
+  const { bones, takes } = JSON.parse(bytes.subarray(4, 4 + size));
+  const data = new Int16Array(bytes.buffer.slice(bytes.byteOffset + 4 + size, bytes.byteOffset + bytes.length));
+  const source = await readFile(new URL("fighter.ts", import.meta.url), "utf8");
+  const used = [...source.matchAll(/take\("(\w+)", ([\d.]+)(?:, \[([^\]]*)\])?\)/g)];
+  assert.ok(used.length > 15);
+  for (const [, name, , hits] of used) {
+    assert.ok(takes[name], name);
+    if (hits) assert.equal(takes[name].marks.length, hits.split(",").length, name);
+  }
+  for (const [name, { start, frames, marks }] of Object.entries(takes)) {
+    assert.ok(marks.every((m, i) => m < frames && (!i || m > marks[i - 1])), name);
+    assert.ok(start + frames * (bones.length * 4 + 2) <= data.length, name);
+  }
 });

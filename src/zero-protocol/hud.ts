@@ -18,7 +18,6 @@ const PAD: [Action, string, string][] = [
   ["shoot", "Shoot", "M3 7h18v4h-8.5l-1 3.5H8L7 20H3.5L5 11H3z"],
   ["block", "Block", "M12 3l8 3v6.5L12 21l-8-8.5V6z"],
   ["focus", "Slow", "M5 3h14M5 21h14M7 3v4l10 10v4M17 3v4L7 17v4"],
-  ["lock", "Lock", "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M12 10v4M10 12h4"],
   ["swap", "Swap", "M4 8h15l-4-4M20 16H5l4 4"],
   ["interact", "Resupply", "M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8"],
   ["finisher", "Finish", "M8 4h8l3 4v8l-3 4H8l-3-4V8zM19 3 5 21"],
@@ -71,6 +70,7 @@ const MOVEMENT: [string, string][] = [
   ["Wall kick", "Jump during a wall run"],
   ["Spring", "Land on top of a machine"],
   ["Rolling landing", "Fall far with speed"],
+  ["Lock on", "Tap an enemy, or press X"],
   ["Circle", "Lock on, then move"],
 ];
 
@@ -407,7 +407,7 @@ export class Hud {
   }
 
   /** Shows only the buttons that would do something now. */
-  offer(which: Partial<Record<"finisher" | "interact" | "swap", boolean>>) {
+  offer(which: Partial<Record<"finisher" | "interact" | "swap" | "focus", boolean>>) {
     for (const [act, on] of Object.entries(which)) {
       if (this.changed(`offer-${act}`, String(on))) this.find(`.zp-pad [data-act=${act}]`).classList.toggle("on", on);
     }

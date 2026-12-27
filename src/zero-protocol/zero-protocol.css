@@ -95,24 +95,24 @@
   clip-path: var(--cut); background: var(--line); font: 600 12px/1 "Barlow Semi Condensed", "Arial Narrow", Arial, sans-serif; opacity: var(--pad-alpha, .85); }
 .zp .zp-pad button::before { content: ""; position: absolute; inset: 2px; z-index: -1; clip-path: var(--cut); background: var(--fill); backdrop-filter: none; }
 .zp-pad svg { width: 42%; min-width: 23px; aspect-ratio: 1; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: square; stroke-linejoin: miter; }
-.zp .zp-pad [data-act="attack"] { --d: 88px; --r: 58px; --b: 58px; --fill: var(--bone); --line: var(--bone); color: var(--ink); font-size: 15px; }
-.zp .zp-pad [data-act="heavy"] { --d: 66px; --r: 143px; --b: 45px; }
-.zp .zp-pad [data-act="dodge"] { --r: 134px; --b: 115px; }
-.zp .zp-pad [data-act="jump"] { --r: 66px; --b: 141px; }
-.zp .zp-pad [data-act="shoot"] { --d: 72px; --r: 209px; --b: 96px; --line: var(--bone); }
-.zp .zp-pad [data-act="block"] { --d: 56px; --r: 212px; --b: 29px; }
-.zp .zp-pad [data-act="focus"] { --d: 56px; --r: 124px; --b: 182px; }
-.zp .zp-pad [data-act="lock"] { --d: 56px; --r: 190px; --b: 169px; }
-.zp .zp-pad :is([data-act="swap"], [data-act="interact"], [data-act="finisher"]) { display: none; }
-.zp .zp-pad .on:is([data-act="swap"], [data-act="interact"], [data-act="finisher"]), .zp[data-arranging] .zp-pad button { display: grid; }
-.zp .zp-pad [data-act="swap"] { --d: 52px; --r: 278px; --b: 48px; }
-.zp .zp-pad [data-act="interact"] { --d: 70px; --r: 300px; --b: 122px; --line: var(--bone); }
-.zp .zp-pad [data-act="finisher"] { --d: 84px; --r: 262px; --b: 206px; --line: var(--red); --fill: var(--red); color: var(--ink); font-size: 15px; opacity: 1; }
+.zp .zp-pad [data-act="attack"] { --d: 94px; --r: 62px; --b: 62px; --fill: var(--bone); --line: var(--bone); color: var(--ink); font-size: 15px; }
+.zp .zp-pad [data-act="heavy"] { --d: 68px; --r: 154px; --b: 44px; }
+.zp .zp-pad [data-act="dodge"] { --d: 68px; --r: 138px; --b: 126px; }
+.zp .zp-pad [data-act="jump"] { --d: 64px; --r: 56px; --b: 156px; }
+.zp .zp-pad [data-act="shoot"] { --d: 68px; --r: 220px; --b: 102px; }
+.zp .zp-pad [data-act="block"] { --d: 60px; --r: 230px; --b: 30px; }
+/* These come and go with their use, outside the fixed arc. */
+.zp .zp-pad :is([data-act="swap"], [data-act="interact"], [data-act="finisher"], [data-act="focus"]) { display: none; }
+.zp .zp-pad .on:is([data-act="swap"], [data-act="interact"], [data-act="finisher"], [data-act="focus"]), .zp[data-arranging] .zp-pad button { display: grid; }
+.zp .zp-pad [data-act="focus"] { --d: 54px; --r: 124px; --b: 200px; }
+.zp .zp-pad [data-act="swap"] { --d: 52px; --r: 294px; --b: 64px; }
+.zp .zp-pad [data-act="interact"] { --d: 68px; --r: 310px; --b: 136px; --line: var(--bone); }
+.zp .zp-pad [data-act="finisher"] { --d: 84px; --r: 216px; --b: 192px; --line: var(--red); --fill: var(--red); color: var(--ink); font-size: 15px; opacity: 1; }
 .zp .zp-pad button.down { --fill: var(--bone); color: var(--ink); }
 .zp .zp-pad [data-act="attack"].down { --fill: var(--ash); }
 /* Without touch, the two prompts that depend on the moment still show. */
-.zp:not([data-touch]) .zp-pad:has(.on:not([data-act="swap"])) { display: block; }
-.zp:not([data-touch]) .zp-pad button:not(.on), .zp:not([data-touch]) .zp-pad [data-act="swap"] { display: none; }
+.zp:not([data-touch]) .zp-pad:has(.on:is([data-act="finisher"], [data-act="interact"])) { display: block; }
+.zp:not([data-touch]) .zp-pad button:not(.on), .zp:not([data-touch]) .zp-pad :is([data-act="swap"], [data-act="focus"]) { display: none; }
 .zp:not([data-touch]) .zp-pad [data-act="finisher"] span::after { content: " F"; }
 .zp:not([data-touch]) .zp-pad [data-act="interact"] span::after { content: " E"; }
 .zp[data-arranging] .zp-hud { visibility: visible; opacity: 1; z-index: 3; }
@@ -123,7 +123,7 @@
 .zp .zp-arrange button { min-height: 46px; padding: 0 18px; background: var(--bone); color: var(--ink); font-weight: 600; margin: 0 3px; }
 
 /* ---------- announcements ---------- */
-.zp-card { position: absolute; left: 0; top: 27%; display: grid; grid-template-columns: auto 1fr; column-gap: 16px; align-items: center; max-width: min(520px, 56vw); padding: 12px 46px 14px calc(18px + env(safe-area-inset-left)); pointer-events: none; background: var(--ink); clip-path: polygon(0 0, 100% 0, calc(100% - 26px) 100%, 0 100%); transform: translateX(-102%); transition: transform .38s cubic-bezier(.2, .8, .2, 1); }
+.zp-card { position: absolute; left: 0; top: 27%; display: grid; grid-template-columns: auto 1fr; column-gap: 16px; align-items: center; max-width: min(480px, 38vw); padding: 8px 36px 10px calc(18px + env(safe-area-inset-left)); pointer-events: none; background: var(--ink); clip-path: polygon(0 0, 100% 0, calc(100% - 26px) 100%, 0 100%); transform: translateX(-102%); transition: transform .38s cubic-bezier(.2, .8, .2, 1); }
 .zp:is([data-state="play"], [data-state="scene"]) .zp-card.on { transform: none; }
 .zp-card small { grid-row: span 2; font: 900 clamp(72px, 21vh, 132px)/.78 var(--display); }
 .zp-card b { align-self: end; font: 800 clamp(25px, 7vh, 46px)/.94 var(--display); text-transform: uppercase; }

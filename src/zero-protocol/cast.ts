@@ -1,5 +1,6 @@
 import * as THREE from "three";
 
+import { Motion } from "./motion";
 import { glowLevel } from "./parts";
 import type { EnemyRole } from "./rounds";
 
@@ -126,11 +127,14 @@ export async function unpack(bytes: ArrayBuffer): Promise<Model> {
   return new Model(header, bytes, base, albedo, relief);
 }
 
-export type Cast = Record<Role, Model>;
+export type Cast = Record<Role, Model> & { motion: Motion };
 
-/** `source` says where a character's bytes come from: a server or the page. */
-export async function loadCast(source: (role: Role) => Promise<ArrayBuffer>): Promise<Cast> {
-  return Object.fromEntries(await Promise.all(ROLES.map(async (role) => [role, await unpack(await source(role))] as const))) as Cast;
+/** Says where a packed file's bytes come from: a server or the page. */
+export type Source = (name: Role | "motion") => Promise<ArrayBuffer>;
+
+export async function loadCast(source: Source): Promise<Cast> {
+  const [motion, ...people] = await Promise.all([source("motion").then((b) => new Motion(b)), ...ROLES.map(async (role) => [role, await unpack(await source(role))] as const)]);
+  return { ...(Object.fromEntries(people) as Record<Role, Model>), motion };
 }
 
 /** Photographic skin, cloth and gear under the game's lighting. */

@@ -5,7 +5,7 @@ import { circleBox, firstHit, GLASS_BREAK_SPEED, ROOF_HALF, segmentBox, STATICS 
 import type { Box, Contact } from "./arena";
 import { Sound } from "./audio";
 import { loadCast } from "./cast";
-import type { Cast, Role } from "./cast";
+import type { Cast, Source } from "./cast";
 import { City, createWeather } from "./city";
 import { Effects, Ribbon } from "./effects";
 import { CLIPS, Fighter } from "./fighter";
@@ -75,19 +75,19 @@ interface Dodge {
   speed: number;
   hop: number;
   flip: number;
-  roll: number;
+  mirrored?: boolean;
 }
 const DODGES: Record<"back" | "left" | "right" | "forward" | "wall" | "air" | "slide" | "land", Dodge> = {
-  back: { clip: "backflip", length: 0.58, speed: 8.5, hop: 1.1, flip: -1, roll: 0 },
-  left: { clip: "aerial", length: 0.52, speed: 9, hop: 0.75, flip: 0, roll: -1 },
-  right: { clip: "aerial", length: 0.52, speed: 9, hop: 0.75, flip: 0, roll: 1 },
-  forward: { clip: "roll", length: 0.48, speed: 11, hop: -0.42, flip: 1, roll: 0 },
-  wall: { clip: "backflip", length: 0.8, speed: 9.5, hop: 2.3, flip: -1, roll: 0 },
-  air: { clip: "aerial", length: 0.44, speed: 12, hop: 0.3, flip: 1, roll: 0 },
+  back: { clip: "backflip", length: 0.72, speed: 6.5, hop: 0, flip: 0 },
+  left: { clip: "aerial", length: 0.44, speed: 7.5, hop: 0, flip: 0 },
+  right: { clip: "aerial", length: 0.44, speed: 7.5, hop: 0, flip: 0, mirrored: true },
+  forward: { clip: "roll", length: 0.6, speed: 8.5, hop: 0, flip: 0 },
+  wall: { clip: "backflip", length: 0.8, speed: 9.5, hop: 1.9, flip: 0 },
+  air: { clip: "tuck", length: 0.44, speed: 12, hop: 0.3, flip: 1 },
   /** Out of a sprint: feet first, under the swing, through their legs. */
-  slide: { clip: "powerSlide", length: 0.72, speed: 12.5, hop: 0, flip: 0, roll: 0 },
+  slide: { clip: "powerSlide", length: 0.72, speed: 12.5, hop: 0, flip: 0 },
   /** A long fall turned into speed. */
-  land: { clip: "roll", length: 0.42, speed: 8.5, hop: -0.42, flip: 1, roll: 0 },
+  land: { clip: "roll", length: 0.54, speed: 8, hop: 0, flip: 0 },
 };
 
 const LIMBS = ["foreL", "foreR", "shinL", "shinR"] as const;
@@ -280,12 +280,12 @@ export class Game {
   private gust = 0.3;
 
   /** Fetches the people first, then opens on them. */
-  static async load(host: HTMLElement, source: (role: Role) => Promise<ArrayBuffer>) {
+  static async load(host: HTMLElement, source: Source) {
     return new Game(host, await loadCast(source));
   }
 
   private constructor(host: HTMLElement, cast: Cast) {
-    this.player = new Fighter("hero", 1.02, cast.hero);
+    this.player = new Fighter("hero", 1.02, cast);
     this.hud = new Hud(host);
     try {
       this.renderer = new THREE.WebGLRenderer({ canvas: this.hud.canvas, antialias: true, powerPreference: "high-performance" });
@@ -333,7 +333,7 @@ export class Game {
     this.scene.add(this.flare);
     const laserGeometry = new THREE.BoxGeometry(0.018, 0.018, 1).translate(0, 0, 0.5);
     for (const role of POOL) {
-      const body = new Fighter(role, STATS[role].scale, cast[role], 1);
+      const body = new Fighter(role, STATS[role].scale, cast, 1);
       if (role === "gunner") body.arm("pistol");
       const mark = glowSprite(dot, 0xff3a20, 0.55);
       mark.material.depthTest = false;
@@ -582,7 +582,7 @@ export class Game {
   }
 
   private room() {
-    return Math.min(together(this.round), this.preset.foes);
+    return together(this.round);
   }
 
   /** Brings the next one in, if a body is free for them. */
@@ -754,7 +754,11 @@ export class Game {
     hud.ammo(weapon.label, magazine, reserve, reloading > 0);
     hud.finishing(!!this.exec);
     this.offer = this.exec || this.entrance > 0 ? null : this.seekFinisher();
-    hud.offer({ finisher: !!this.offer, interact: !!this.supplyNear(), swap: this.arsenal.available(this.round).length > 1 });
+    hud.offer({
+      finisher: !!this.offer, interact: !!this.supplyNear(),
+      swap: this.arsenal.available(this.round).length > 1 && (this.sinceShot < 4 || this.drawn > 0),
+      focus: this.bulletTime || this.focus > 60,
+    });
 
     const shown = this.locked ?? this.offer?.foe ?? (this.target && this.alive(this.target) ? this.target : null);
     hud.foe(shown ? STATS[shown.role].name + (shown.role === "boss" ? `, phase ${shown.phase} of 3` : "") : "", shown ? (Math.max(0, shown.hp) / shown.maxHp) * 100 : 0);
@@ -919,7 +923,6 @@ export class Game {
       this.pvz = this.dodgeZ * v;
       const turn = smooth(0.04, 0.92, u) * Math.PI * 2;
       p.flip = this.dodge > 0 ? d.flip * turn : 0;
-      p.roll = this.dodge > 0 ? d.roll * turn : 0;
       p.y = this.dodgeBase * (1 - u * u) + Math.sin(u * Math.PI) * d.hop;
       this.pvy = 0;
       if (d === DODGES.slide) this.slideThrough();
@@ -939,7 +942,7 @@ export class Game {
       const sprinting = wish > 0.85 && this.hurtLock <= 0 && !guard && this.drawn <= 0 && !circling;
       this.run = sprinting ? this.run + dt * (this.input.held("sprint") ? 3 : 1) : 0;
       const fast = smooth(0.5, 1.1, this.run);
-      const speed = this.hurtLock > 0 ? 0 : guard ? 2 : this.drawn > 0 ? 4.8 : circling ? 5.2 : 6.2 + fast * 3;
+      const speed = this.hurtLock > 0 ? 0 : guard ? 2 : this.drawn > 0 ? 4.8 : circling ? 3.6 : 5.4 + fast * 2.8;
       const going = Math.hypot(this.pvx, this.pvz);
       const heading = Math.atan2(wx, wz);
       /* Reversing at speed plants a foot and skids before it drives off. */
@@ -1355,11 +1358,10 @@ export class Game {
     this.dodgeZ = Math.cos(a);
     this.run = 0;
     this.rush = 1;
-    p.play(kind.clip);
+    p.play(kind.clip, undefined, kind.mirrored);
     this.sound?.play("dodge");
-    this.fx.wind(tmp.set(p.x, p.y + 1, p.z), this.dodgeX, this.dodgeZ, 26, 5.2);
-    this.fx.ring(tmp.set(p.x, 0.05, p.z), 2.1, SPRAY, 0.4);
-    this.fx.burst(tmp.set(p.x, 0.1, p.z), 18, 4.2, SPRAY, 0.045, tmp2.set(-this.dodgeX, 0.35, -this.dodgeZ));
+    this.fx.wind(tmp.set(p.x, p.y + 1, p.z), this.dodgeX, this.dodgeZ, 8, 5.2);
+    this.fx.burst(tmp.set(p.x, 0.1, p.z), 9, 4.2, SPRAY, 0.03, tmp2.set(-this.dodgeX, 0.35, -this.dodgeZ));
   }
 
   /* ---------- melee ---------- */
@@ -1403,10 +1405,10 @@ export class Game {
     } else if (wish > 0.1) p.yaw = Math.atan2(wx, wz);
     if (move.range) {
       this.rush = 1;
-      this.fx.wind(tmp.set(p.x, p.y + 1, p.z), Math.sin(p.yaw), Math.cos(p.yaw), 20, 6);
+      this.fx.wind(tmp.set(p.x, p.y + 1, p.z), Math.sin(p.yaw), Math.cos(p.yaw), 7, 6);
     }
     this.run = 0;
-    p.play(move.clip as ClipName);
+    p.play(move.clip as ClipName, move.hits);
     this.sound?.play(move.range || move.flip ? "dodge" : "swing");
   }
 
@@ -1476,7 +1478,7 @@ export class Game {
     }
     if (landed) this.style.fist++;
     if (landed && last && move.name) this.hud.move(move.name);
-    if (move.heavy) this.fx.wind(tmp.set(p.x, p.y + 1.1, p.z), fx, fz, wide ? 22 : 9, wide ? 2.4 : 3.2);
+    if (move.heavy) this.fx.wind(tmp.set(p.x, p.y + 1.1, p.z), fx, fz, wide ? 6 : 3, wide ? 2.4 : 3.2);
     for (const prop of this.roof.props) {
       if (p.y > 1.2 || prop.y < -1 || !inArc(prop.x, prop.z, prop.r)) continue;
       const d = Math.hypot(prop.x - p.x, prop.z - p.z) || 1;
@@ -1511,7 +1513,7 @@ export class Game {
     const fast = Math.hypot(this.pvx, this.pvz);
     this.hud.rush(this.calm ? 0 : clamp01(Math.max(this.rush, smooth(7.2, 9, fast) * 0.45)));
     if ((this.dodge > 0.1 || (this.run > 0.8 && fast > 7)) && Math.random() < dt * 26) {
-      this.fx.wind(tmp.set(p.x, p.y + 1, p.z), this.pvx / fast, this.pvz / fast, this.dodge > 0 ? 4 : 2, 2.4);
+      this.fx.wind(tmp.set(p.x, p.y + 1, p.z), this.pvx / fast, this.pvz / fast, 1, 2.4);
     }
     const kicks: ClipName[] = ["kick", "knee", "sweep", "axe", "hurricane", "slide", "airThree", "flyingKick", "flyingKnee"];
     const kicking = kicks.some((c) => p.playing(c));
@@ -1567,8 +1569,8 @@ export class Game {
     e.streak = 0;
     e.alert = 1.1;
     e.orbit = side;
-    b.play(e.role === "warden" || e.role === "gunner" ? "roll" : "aerial");
-    this.fx.wind(tmp.set(b.x, 1, b.z), e.vx / v, e.vz / v, e.role === "boss" ? 14 : 6, 3);
+    b.play("aerial", undefined, side < 0);
+    this.fx.wind(tmp.set(b.x, 1, b.z), e.vx / v, e.vz / v, e.role === "boss" ? 4 : 2, 3);
     this.sound?.play("dodge");
   }
 
@@ -1740,8 +1742,8 @@ export class Game {
   }
 
   private impact(at: THREE.Vector3, color: number, count: number) {
-    this.fx.burst(at, count, 6, color, 0.11);
-    this.fx.burst(at, Math.ceil(count * 0.7), 3.5, SPRAY, 0.07);
+    this.fx.burst(at, Math.ceil(count * 0.7), 7, color, 0.035);
+    this.fx.burst(at, Math.ceil(count * 0.4), 3.5, SPRAY, 0.022);
   }
 
   private damagePlayer(amount: number, fromX: number, fromZ: number, how: { by?: Enemy; low?: boolean; heavy?: boolean; bullet?: boolean } = {}) {
@@ -2241,7 +2243,9 @@ export class Game {
     }
     const b = foe.body;
     if (beat.clip) {
-      p.play(beat.clip);
+      const rest = x.script.beats.slice(x.beat).filter((b) => b.clip || b.hit);
+      const next = rest.findIndex((b) => b.clip);
+      p.play(beat.clip, rest.slice(0, next < 0 ? undefined : next).map((b) => b.t - beat.t));
       p.aim = "none";
       this.sound?.play("swing");
     }
@@ -2394,17 +2398,8 @@ export class Game {
         if (dist < 2.4 && Math.random() < this.hard.counter * s.counter) this.begins(e, e.role === "boss" ? "palms" : "elbow", 0.45);
         break;
       case "dodge": {
-        const u = clamp01(e.t / 0.42);
-        if (e.role === "warden" || e.role === "gunner") {
-          b.flip = u * Math.PI * 2;
-          b.y = Math.sin(u * Math.PI) * -0.35;
-        } else {
-          b.roll = u * Math.PI * 2 * e.orbit;
-          b.y = Math.sin(u * Math.PI) * 0.7;
-        }
-        friction(1.6);
-        if (u < 1) break;
-        b.flip = b.roll = b.y = 0;
+        friction(2.2);
+        if (e.t < 0.44) break;
         e.state = "move";
         b.play(null);
         if (e.role === "boss") e.cooldown = Math.min(e.cooldown, 0.15);
@@ -2469,13 +2464,11 @@ export class Game {
         if (e.t > (e.role === "boss" ? 0.35 : 0.8)) {
           e.state = "getup";
           e.t = 0;
-          b.play("land");
+          b.play("getup");
         }
         break;
       case "getup":
-        b.tip += (0 - b.tip) * damp(9, dt);
-        if (e.t > 0.5) {
-          b.tip = 0;
+        if (e.t > 1.05) {
           e.state = "move";
           e.streak = 0;
           e.cooldown = 0.6;
@@ -2545,7 +2538,7 @@ export class Game {
       if (options.length) return this.begins(e, options[Math.floor(Math.random() * options.length)]);
     }
 
-    const want = gun ? 10 : ready ? 1.3 : boss ? 3 : 3.7;
+    const want = gun ? 11 : ready ? 1.3 : boss ? 3.2 : 5;
     let gx = nx * Math.max(-1, Math.min(1, (dist - want) * 0.9));
     let gz = nz * Math.max(-1, Math.min(1, (dist - want) * 0.9));
     if (!ready || !clear) {
@@ -2569,9 +2562,9 @@ export class Game {
       const ox = b.x - o.body.x;
       const oz = b.z - o.body.z;
       const d = Math.hypot(ox, oz);
-      if (d < 1.7 && d > 0.01) {
-        gx += (ox / d) * (1.7 - d) * 1.3;
-        gz += (oz / d) * (1.7 - d) * 1.3;
+      if (d < 2.4 && d > 0.01) {
+        gx += (ox / d) * (2.4 - d) * 1.3;
+        gz += (oz / d) * (2.4 - d) * 1.3;
       }
     }
     /* Slide around machinery ahead rather than running on the spot. */
@@ -2593,7 +2586,7 @@ export class Game {
     e.state = "attack";
     e.t = 0;
     e.thrown = 0;
-    e.body.play(e.attack.clip);
+    e.body.play(e.attack.clip, e.attack.hits);
     if (!e.attack.gun) this.sound?.play("swing");
   }
 

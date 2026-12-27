@@ -141,7 +141,8 @@ src/
   generation/   generate requests, server actions, API mapping, catalog, stores
   zero-protocol/
                 the game: rounds, combat, city, rooftop, cast, audio
-                (scripts/zero-protocol-cast rebuilds the characters)
+                (scripts/zero-protocol-cast rebuilds the characters,
+                scripts/zero-protocol-motion their motion capture)
   openhiggsfield/
                 the studio surface: composer, gallery, viewer, model picker,
                 settings, asset picker, selection bar — and openhiggsfield.css
