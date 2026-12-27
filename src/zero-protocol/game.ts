@@ -274,6 +274,8 @@ export class Game {
   private shake = 0;
   private boom = 5;
   private aiming = 0;
+  /** How far the view has dropped to follow a slam. */
+  private dive = 0;
   private readonly focusPoint = new THREE.Vector3(0, 1.4, 13);
   private flash = 0;
   private nextBolt = 7;
@@ -627,6 +629,7 @@ export class Game {
 
   private finish(won: boolean) {
     this.state = won ? "won" : "lost";
+    if (!won) this.player.play("trip");
     this.bulletTime = false;
     this.exec = null;
     this.progress.best = Math.max(this.progress.best, this.best);
@@ -862,7 +865,6 @@ export class Game {
     /* You move faster than the world while focused, but not at full speed. */
     const dt = this.bulletTime && this.hitStop <= 0 ? Math.max(gameDt, realDt * 0.62) : gameDt;
     if (this.state === "lost") {
-      p.tip += (-Math.PI / 2 - p.tip) * damp(7, dt);
       p.aim = "none";
       return p.animate(dt, 0, 0, this.gust);
     }
@@ -1432,15 +1434,17 @@ export class Game {
     /* Forward flips land the blow upright; back flips carry through it. */
     if (move.flip) p.flip = smooth(0.02, move.flip > 0 ? move.hits[0] : move.cancel + 0.08, t) * Math.PI * 2 * move.flip;
     if (move.air) {
-      const goal = move.lift < 0 && this.struck ? 0 : Math.max(0.35, (this.target?.body.y ?? p.y) - 0.15);
-      p.y += (goal - p.y) * damp(move.lift < 0 && this.struck ? 14 : 22, dt);
+      const goal = move.lift < 0 && this.struck ? 0 : Math.max(0.35, (this.target?.body.y ?? p.y) + (move.lift < 0 ? 0.45 : -0.15));
+      if (goal) p.y += (goal - p.y) * damp(22, dt);
+      else p.y = this.moveBase * Math.max(0, 1 - ((t - move.hits[0]) / ((move.hits[1] - move.hits[0]) * 0.6)) ** 2);
       this.pvy = 0;
-    } else if (move.hop) {
-      const u = clamp01(t / (move.cancel + 0.08));
-      p.y = this.moveBase * (1 - u * u) + Math.sin(u * Math.PI) * move.hop;
+    } else if (move.hop || move.lands) {
+      const u = clamp01(t / (move.lands ? move.hits[0] : move.cancel + 0.08));
+      p.y = this.moveBase * (1 - u * u) + Math.sin(u * Math.PI) * (move.hop ?? 0);
       this.pvy = 0;
     }
     while (this.struck < move.hits.length && t >= move.hits[this.struck]) {
+      if (!this.struck) this.moveBase = p.y;
       this.struck++;
       this.strike(move, this.struck === move.hits.length);
     }
@@ -1461,7 +1465,7 @@ export class Game {
       this.sinceShot = 0;
     }
     /* Early blows of a flurry hold people in place for the last one. */
-    const blow: Move = last ? move : { ...move, heavy: false, lift: 0, knock: 1.2 };
+    const blow: Move = last || move.lift < 0 ? move : { ...move, heavy: false, lift: 0, knock: 1.2 };
     const inArc = (x: number, z: number, extra = 0) => {
       const dx = x - p.x;
       const dz = z - p.z;
@@ -1491,12 +1495,8 @@ export class Game {
       if (g.broken || !move.heavy || p.y > 1.5) return;
       if (circleBox(p.x + (wide ? 0 : fx * 1.1), p.z + (wide ? 0 : fz * 1.1), wide ? 1.8 : 0.9, g)) this.breakGlass(i, fx * 5, fz * 5);
     });
-    if (move.lift < 0 || (wide && move.reach > 4)) {
-      this.fx.ring(tmp.set(p.x, 0.06, p.z), 4, PULSE, 0.6);
-      this.fx.ring(tmp.set(p.x, 0.5, p.z), 2.6, 0xffffff, 0.4);
-      this.shake = 0.5;
-      this.sound?.play("finisher");
-    } else if (!landed && move.heavy) {
+    if (move.lift < 0 && !last) this.slow(0.3, 0.22);
+    else if (move.lift < 0 || move.lands) this.crater(p.x + fx * 0.45, p.z + fz * 0.45, move.heavy ? 1 : 0.55); else if (!landed && move.heavy) {
       const solid = STATICS.some((b) => circleBox(p.x + fx * 1.2, p.z + fz * 1.2, 0.5, b));
       if (solid) {
         this.impact(tmp.set(p.x + fx * 0.9, 1.1, p.z + fz * 0.9), SPARK, 16);
@@ -1515,7 +1515,7 @@ export class Game {
     if ((this.dodge > 0.1 || (this.run > 0.8 && fast > 7)) && Math.random() < dt * 26) {
       this.fx.wind(tmp.set(p.x, p.y + 1, p.z), this.pvx / fast, this.pvz / fast, 1, 2.4);
     }
-    const kicks: ClipName[] = ["kick", "knee", "sweep", "axe", "hurricane", "slide", "airThree", "flyingKick", "flyingKnee"];
+    const kicks: ClipName[] = ["kick", "knee", "sweep", "axe", "hurricane", "slide", "airThree", "flyingKick", "flyingKnee", "slam"];
     const kicking = kicks.some((c) => p.playing(c));
     const all = this.dodge > 0 || !!this.move?.flip;
     LIMBS.forEach((name, i) => {
@@ -1697,7 +1697,7 @@ export class Game {
     e.poise = STATS.boss.poise;
     e.cooldown = 0.2;
     e.alert = 1.2;
-    b.y = b.tip = b.spin = b.flip = 0;
+    b.y = b.spin = b.flip = 0;
     b.play("backdraft");
     this.hud.line(PHASE_LINES[e.phase - 1], 3);
     this.waiting.push(...GUARDS[e.phase as 2 | 3]);
@@ -1738,7 +1738,29 @@ export class Game {
     e.vx = vx;
     e.vy = vy;
     e.vz = vz;
-    e.body.play("airborne");
+    /* Fly the arc ahead of time, to know when the floor arrives. */
+    let y = Math.max(0.01, e.body.y);
+    let t = 0;
+    for (let v = vy, f = e.float; y > 0 && t < 3; t += 1 / 60) {
+      f -= 1 / 60;
+      v -= (f > 0 && v < 3 ? 6 : 17) / 60;
+      y += v / 60;
+    }
+    e.body.fall(t, vy < 3.2 && e.body.y < 0.3);
+  }
+
+  /** Something came down hard enough to break the roof. `force` is about 0 to 1.5. */
+  private crater(x: number, z: number, force: number) {
+    this.fx.crack(x, z, 1.5 + force * 2);
+    this.fx.debris(x, z, Math.round(16 + force * 34), 2.6 + force * 2.8);
+    this.fx.ring(tmp.set(x, 0.06, z), 1.3 + force * 1.4, PULSE, 0.4);
+    this.fx.burst(tmp.set(x, 0.12, z), Math.round(12 + force * 26), 4 + force * 4, SPRAY, 0.03, tmp2.set(0, 0.5, 0));
+    /* Water beaten off the roof hangs as mist. */
+    for (let i = 0; i < 6; i++) this.fx.burst(tmp.set(x + Math.cos(i * 1.05) * 0.8, 0.25, z + Math.sin(i * 1.05) * 0.8), 1, 1.6, 0x0b0c0d, 0.9);
+    this.shake = Math.max(this.shake, 0.3 + force * 0.42);
+    this.hitStop = Math.max(this.hitStop, 0.04 + force * 0.05);
+    this.sound?.play(force > 0.7 ? "finisher" : "heavy");
+    this.buzz(Math.round(20 + force * 45));
   }
 
   private impact(at: THREE.Vector3, color: number, count: number) {
@@ -2159,7 +2181,7 @@ export class Game {
     foe.t = 0;
     foe.vx = foe.vy = foe.vz = 0;
     Object.assign(foe.body, { tip: 0, spin: 0, flip: 0, roll: 0, aim: "none" });
-    foe.body.play(kind === "aerial" ? "airborne" : "dazed");
+    if (kind !== "aerial") foe.body.play("dazed");
     const queue = script.everyone ? this.aimTargets(5) : [];
     this.exec = { script, kind, foe, t: 0, beat: 0, gap: script.gap || Math.hypot(dx, dz), yaw: out ?? Math.atan2(dx, dz), queue, done: false };
     this.cineReach = script.reach;
@@ -2259,7 +2281,11 @@ export class Game {
       const from = tmp3.clone();
       this.launchBullet(from, new THREE.Vector3(b.x - from.x, b.y + 1.25 - from.y, b.z - from.z).normalize(), 85, true, 0, 0, Math.max(0.02, Math.hypot(b.x - from.x, b.z - from.z) / 85));
     }
-    if (beat.foe) b.play(beat.foe);
+    if (beat.foe) {
+      /* Held in the air they turn slowly, all the way to the blow that drops them. */
+      const drop = x.script.beats.find((o) => o.launch)!.t - beat.t;
+      b.play(beat.foe, beat.foe === "airborne" ? [drop * 1.35] : undefined);
+    }
     if (beat.hit) {
       const big = beat.hit === 2;
       const at = tmp.set(b.x - Math.sin(p.yaw) * 0.25, b.y + 1.25 * b.scale, b.z - Math.cos(p.yaw) * 0.25);
@@ -2278,6 +2304,7 @@ export class Game {
         else if (foe.role !== "boss") this.reel(foe, Math.sin(p.yaw) * 4, Math.cos(p.yaw) * 4);
       }
     }
+    if (beat.blast && !beat.launch) this.crater(p.x + Math.sin(p.yaw) * 0.45, p.z + Math.cos(p.yaw) * 0.45, beat.blast > 5 ? 1.6 : 1);
     if (beat.blast) this.blast(beat.blast, foe, !!beat.launch);
     if (beat.launch && foe.state === "held") this.release(x, beat.launch);
   }
@@ -2434,16 +2461,15 @@ export class Game {
         e.float = Math.max(0, e.float - dt);
         e.vy -= (e.float > 0 && e.vy < 3 ? 6 : 17) * dt;
         b.y += e.vy * dt;
-        b.tip += (-Math.PI / 2 - b.tip) * damp(6, dt);
         const over = e.role !== "boss" && Math.max(Math.abs(b.x), Math.abs(b.z)) > ROOF_HALF + 0.3;
         if (b.y <= 0 && !over) {
           b.y = 0;
           if (e.vy < -12) {
-            this.fx.ring(tmp.set(b.x, 0.05, b.z), 2.6, 0xffd09a, 0.4);
-            this.shake = Math.max(this.shake, 0.35);
+            this.crater(b.x, b.z, 1.2);
+            this.slow(0.32, 0.3);
           }
           if (e.vy < -4) {
-            e.vy *= -0.25;
+            e.vy *= -0.24;
             this.impact(tmp.set(b.x, 0.1, b.z), SPRAY, 10);
             this.sound?.play("land");
           } else e.vy = 0;
@@ -2452,7 +2478,6 @@ export class Game {
             e.state = e.hp > 0 ? "down" : "dead";
             e.t = 0;
             e.vx = e.vz = 0;
-            b.play("lying");
           }
         } else if (over) {
           e.hp = 0;
@@ -2606,16 +2631,14 @@ export class Game {
       e.vx *= k;
       e.vz *= k;
     }
-    if (a.leap) b.y = Math.max(0, Math.sin(clamp01(e.t / (first * 1.15)) * Math.PI)) * a.leap;
+    if (a.leap) b.y = Math.max(0, Math.sin(clamp01(e.t / (first * (a.shock ? 1 : 1.15))) * Math.PI)) * a.leap;
     if (a.spin) b.spin = smooth(0, end * 0.7, e.t) * Math.PI * 2 * a.spin;
     while (e.thrown < a.hits.length && e.t >= a.hits[e.thrown]) {
       e.thrown++;
       if (a.gun) this.enemyShot(e);
       else if (a.shock) {
         this.fx.ring(tmp.set(b.x, 0.06, b.z), a.shock * 1.15, 0xff4a5a, 0.5);
-        this.impact(tmp.set(b.x, 0.2, b.z), SPARK, 34);
-        this.shake = Math.max(this.shake, 0.6);
-        this.sound?.play("finisher");
+        this.crater(b.x + Math.sin(b.yaw) * 0.45, b.z + Math.cos(b.yaw) * 0.45, 1.4);
       }
       const damage = STATS[e.role].damage * this.hard.damage * a.damage;
       if (!a.gun && dist < a.reach * b.scale) this.damagePlayer(damage, b.x, b.z, { by: e, low: a.low, heavy: a.heavy });
@@ -2842,14 +2865,21 @@ export class Game {
     if (this.exec) goal.lerp(tmp2.set(this.exec.foe.body.x, 1.35 + Math.max(0, this.exec.foe.body.y) * 0.8, this.exec.foe.body.z), 0.45);
     else if (this.target && this.move && this.hittable(this.target)) goal.lerp(tmp2.set(this.target.body.x, 1.35, this.target.body.z), 0.35);
     if (boss) goal.lerp(tmp2.set(boss.body.x, 1.7 + boss.body.y * 0.7, boss.body.z), smooth(3.4, 2.9, this.entrance) * smooth(0, 0.6, this.entrance) * 0.75);
+    /* A slam pulls the eye down to where the body will hit. */
+    const diving = (this.move?.lift ?? 0) < 0 && this.struck > 0;
+    this.dive += ((diving ? 1 : 0) - this.dive) * damp(diving ? 12 : 2.2, realDt);
+    goal.y -= this.dive * 0.95;
+    const high = this.focusPoint.y;
     this.focusPoint.lerp(goal, damp(9 - cine * 6, realDt) * (this.exec ? smooth(0, 0.35, this.exec.t) : 1));
+    /* Glides sideways, but never loses a body on its way down. */
+    if (this.exec || diving) this.focusPoint.y = high + (goal.y - high) * damp(goal.y < high ? 20 : 5, realDt);
 
     /* Step back to keep a crowd in frame. */
     let crowd = 0;
     for (const e of this.enemies) if (this.alive(e) && Math.hypot(e.body.x - p.x, e.body.z - p.z) < 7) crowd++;
     const wide = Math.min(1.3, Math.max(0, crowd - 1) * 0.28);
     const yaw = this.camYaw;
-    const pitch = THREE.MathUtils.lerp(this.camPitch, 0.06, cine);
+    const pitch = THREE.MathUtils.lerp(this.camPitch + this.dive * 0.1, 0.06, cine);
     const reach = THREE.MathUtils.lerp(4.5 + wide - this.drama * 0.6 - this.aiming * 1.1, this.cineReach, cine);
     const cp = Math.cos(pitch);
     const dirX = -Math.sin(yaw) * cp;

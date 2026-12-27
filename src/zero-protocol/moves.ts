@@ -24,6 +24,8 @@ export interface Move {
   flip?: number;
   /** Peak height of a leap. */
   hop?: number;
+  /** The blow is the landing: a leap comes down exactly as it connects. */
+  lands?: boolean;
   /** Rises to and stays with an airborne target. */
   air?: boolean;
   /** Launchers open the air combo. */
@@ -53,17 +55,17 @@ export const MOVES = {
   flyingKick: { name: "Comet", clip: "flyingKick", hits: [0.32], cancel: 0.54, damage: 32, knock: 16, lift: 4, reach: 2.4, heavy: true, hop: 0.8, range: 12 },
   airOne: { clip: "airOne", hits: [0.12], cancel: 0.2, damage: 10, knock: 0.6, lift: 0, reach: 2.4, air: true },
   airTwo: { clip: "airTwo", hits: [0.14], cancel: 0.23, damage: 12, knock: 0.6, lift: 0, reach: 2.4, air: true },
-  airThree: { name: "Zero gravity", clip: "airThree", hits: [0.12, 0.26], cancel: 0.36, damage: 11, knock: 0.8, lift: 0, reach: 2.6, air: true, spin: 1 },
-  slam: { name: "Terminal velocity", clip: "slam", hits: [0.2], cancel: 0.4, damage: 40, knock: 4, lift: -15, reach: 2.7, heavy: true, air: true, flip: 1 },
+  airThree: { name: "Zero gravity", clip: "airThree", hits: [0.2, 0.42], cancel: 0.54, damage: 11, knock: 0.8, lift: 0, reach: 2.6, air: true },
+  slam: { name: "Terminal velocity", clip: "slam", hits: [0.3, 0.64], cancel: 0.9, damage: 22, knock: 1.5, lift: -17, reach: 2.7, heavy: true, air: true },
   /** From a jump. `hop` 0 keeps whatever height you already have. */
-  dropPunch: { clip: "slam", hits: [0.2], cancel: 0.36, damage: 16, knock: 4, lift: 0, reach: 2.4, hop: 0 },
+  dropPunch: { clip: "pound", hits: [0.32], cancel: 0.56, damage: 16, knock: 4, lift: 0, reach: 2.4, hop: 0, lands: true },
   jumpKnee: { name: "High Redline", clip: "flyingKnee", hits: [0.2], cancel: 0.36, damage: 22, knock: 8, lift: 3.4, reach: 2.3, heavy: true, hop: 0.3, range: 9 },
   jumpKick: { name: "High Comet", clip: "flyingKick", hits: [0.28], cancel: 0.48, damage: 30, knock: 15, lift: 3.6, reach: 2.5, heavy: true, hop: 0.4, range: 10 },
   /** The answer to a well-timed block. */
   reversal: { name: "Reversal", clip: "palms", hits: [0.2], cancel: 0.42, damage: 34, knock: 13, lift: 3.4, reach: 2.6, heavy: true },
   pointBlank: { name: "Point blank", clip: "pointBlank", hits: [0.14, 0.3], cancel: 0.46, damage: 20, knock: 12, lift: 3.2, reach: 2.6, heavy: true, shots: 1 },
   backdraft: { name: "Backdraft", clip: "backdraft", hits: [0.14, 0.36, 0.6], cancel: 0.76, damage: 16, knock: 14, lift: 3.6, reach: 2.5, heavy: true },
-  faultLine: { name: "Fault line", clip: "slam", hits: [0.24], cancel: 0.46, damage: 38, knock: 9, lift: 4.2, reach: 4.2, heavy: true, wide: true, hop: 1.2, flip: 1 },
+  faultLine: { name: "Fault line", clip: "pound", hits: [0.5], cancel: 0.8, damage: 38, knock: 9, lift: 4.2, reach: 4.2, heavy: true, wide: true, hop: 0.9, lands: true },
 } satisfies Record<string, Move>;
 
 export type MoveName = keyof typeof MOVES;

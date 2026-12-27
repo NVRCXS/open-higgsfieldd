@@ -42,6 +42,8 @@ export interface Clip {
   /** Plays a capture instead of keys, its blows landing at `hits` seconds. */
   take?: string;
   hits?: number[];
+  /** Runs on at its own pace past the last blow, then stays as it ended. */
+  hold?: boolean;
 }
 const take = (name: string, length: number, hits: number[] = []): Clip => ({ length, keys: [], take: name, hits });
 
@@ -75,19 +77,20 @@ export const CLIPS = {
   palms: take("palms", 0.72, [0.24]),
   dash: take("dash", 0.56, [0.17]),
   slide: { length: 0.62, rate: 30, keys: [[0, { hips: [-0.75, 0, 0], spine: [0.15, 0.3, 0], head: [0.4, 0, 0], armL: [0.6, 0, 0.9], foreL: [-0.4, 0, 0], armR: [-0.4, 0, -0.9], foreR: [-0.8, 0, 0], thighR: [-0.85, 0, -0.1], shinR: [0.02, 0, 0], thighL: [-0.9, 0, 0.35], shinL: [2, 0, 0], y: -0.62 }], [0.42, GUARD]] },
-  flyingKnee: { length: 0.62, rate: 26, keys: [[0, { spine: [0.35, -0.2, 0], armL: [-1.8, 0, 0.3], foreL: [-1.4, 0, 0], armR: [0.6, 0, -0.4], foreR: [-1.6, 0, 0], thighR: [-2, 0, -0.05], shinR: [2.2, 0, 0], thighL: [0.55, 0, 0.1], shinL: [0.6, 0, 0] }], [0.44, GUARD]] },
+  flyingKnee: take("knees", 0.95, [0.24]),
   flyingKick: take("flyingKick", 0.86, [0.32]),
   airOne: take("jab", 0.38, [0.12]),
   airTwo: take("cross", 0.42, [0.14]),
-  airThree: { length: 0.52, rate: 28, keys: [[0, { spine: [-0.4, 0.4, 0.2], armL: [-0.5, 0, 1.1], foreL: [-0.6, 0, 0], armR: [0.3, 0, -1.1], foreR: [-0.6, 0, 0], thighR: [-1.6, 0, -0.4], shinR: [0.03, 0, 0], thighL: [-0.8, 0, 0.1], shinL: [1.8, 0, 0] }]] },
-  slam: { length: 0.56, rate: 28, keys: [[0, { spine: [-0.4, 0, 0], armL: [-2.9, 0, 0.1], foreL: [-0.7, 0, 0], armR: [-2.9, 0, -0.1], foreR: [-0.7, 0, 0], thighL: [-0.6, 0, 0.1], shinL: [1.6, 0, 0], thighR: [-0.6, 0, -0.1], shinR: [1.6, 0, 0] }], [0.17, { spine: [0.8, 0, 0], armL: [-0.8, 0, 0.05], foreL: [-0.1, 0, 0], armR: [-0.8, 0, -0.05], foreR: [-0.1, 0, 0], thighL: [-0.9, 0, 0.2], shinL: [1.3, 0, 0], thighR: [-0.5, 0, -0.2], shinR: [1.3, 0, 0] }], [0.44, GUARD]] },
+  airThree: take("airThree", 0.72, [0.2, 0.42]),
+  pound: take("pound", 1.2, [0.36]),
+  slam: take("slam", 1.5, [0.3, 0.64]),
   /* Acrobatics. The game turns the body; these only shape it. */
   backflip: take("backflip", 0.74),
   aerial: take("aerial", 0.5),
   roll: take("roll", 0.62),
   block: { standing: true, length: 9, rate: 34, keys: [[0, { ...GUARD, spine: [0.22, -0.15, 0], head: [0.15, 0.1, 0], armL: [-1.35, -0.45, 0.1], foreL: [-1.95, 0, -0.35], armR: [-1.2, 0.45, -0.1], foreR: [-2.05, 0, 0.35], y: -0.14 }]] },
   blockHit: { standing: true, length: 0.24, rate: 40, keys: [[0, { ...GUARD, spine: [-0.12, -0.2, 0], armL: [-1.15, -0.45, 0.2], foreL: [-2.2, 0, -0.35], armR: [-1, 0.45, -0.2], foreR: [-2.25, 0, 0.35], y: -0.16 }]] },
-  jump: { length: 9, rate: 20, keys: [[0, { spine: [0.18, 0, 0], armL: [-0.9, 0, 0.7], foreL: [-0.8, 0, 0], armR: [-0.5, 0, -0.7], foreR: [-0.9, 0, 0], thighL: [-1.25, 0, 0.1], shinL: [1.35, 0, 0], thighR: [-0.25, 0, -0.1], shinR: [1.2, 0, 0] }], [0.3, { spine: [0.05, 0, 0], armL: [-0.6, 0, 1], foreL: [-0.4, 0, 0], armR: [-0.4, 0, -1], foreR: [-0.4, 0, 0], thighL: [-0.7, 0, 0.1], shinL: [0.9, 0, 0], thighR: [-0.1, 0, -0.1], shinR: [0.6, 0, 0] }]] },
+  jump: { ...take("leap", 9), hold: true },
   pointBlank: { standing: true, length: 0.66, rate: 36, keys: [[0, { ...GUARD, spine: [0.1, 0.5, 0], armL: [-1.4, 0.3, 0.3], foreL: [-1.7, 0, 0], armR: [-0.7, 0, -0.3], foreR: [-1.9, 0, 0] }], [0.1, { ...GUARD, spine: [0.14, 0.45, 0], armR: [-1.5, -0.1, 0], foreR: [-0.04, 0, 0], armL: [-1.1, 0.5, 0], foreL: [-1.7, 0, 0], thighL: [-0.8, 0, 0.1], shinL: [0.7, 0, 0], thighR: [0.55, 0, -0.1], y: -0.13 }], [0.2, { ...GUARD, spine: [-0.1, 0.1, 0], armR: [-1.95, 0, -0.1], foreR: [-0.5, 0, 0] }], [0.27, { ...GUARD, spine: [0.16, 0.5, 0], armR: [-1.55, -0.1, 0], foreR: [-0.02, 0, 0], armL: [-0.3, 0, 0.6], foreL: [-1.2, 0, 0], y: -0.16 }], [0.5, GUARD]] },
   backdraft: take("backdraft", 1, [0.14, 0.36, 0.6]),
   dazed: { length: 9, rate: 9, keys: [[0, { spine: [0.42, 0.15, 0.1], head: [0.45, 0.2, 0.15], armL: [-0.25, 0, 0.12], foreL: [-0.3, 0, 0], armR: [-0.1, 0, -0.1], foreR: [-0.35, 0, 0], thighL: [-0.45, 0, 0.12], shinL: [0.75, 0, 0], thighR: [0.1, 0, -0.14], shinR: [0.55, 0, 0], y: -0.12 }]] },
@@ -101,22 +104,23 @@ export const CLIPS = {
   shoot: { standing: true, length: 0.35, rate: 40, keys: [[0, { ...AIM, armR: [-1.85, 0.42, 0], foreR: [-0.35, 0, 0], spine: [-0.08, -0.55, 0] }], [0.1, AIM]] },
   staggerA: { standing: true, length: 0.42, rate: 28, keys: [[0, { spine: [-0.45, 0.6, 0.1], head: [-0.3, 0.6, 0], armL: [-0.4, 0, 0.8], foreL: [-0.7, 0, 0], armR: [0.3, 0, -0.6], foreR: [-0.8, 0, 0], thighL: [-0.35, 0, 0.1], shinL: [0.6, 0, 0], thighR: [0.5, 0, -0.1], shinR: [0.3, 0, 0], y: -0.06 }], [0.26, GUARD]] },
   staggerB: { standing: true, length: 0.42, rate: 28, keys: [[0, { spine: [0.6, -0.5, -0.1], head: [0.4, -0.5, 0], armL: [-0.5, 0, 0.3], foreL: [-1.6, 0, 0], armR: [-0.5, 0, -0.3], foreR: [-1.6, 0, 0], thighL: [-0.55, 0, 0.1], shinL: [0.9, 0, 0], thighR: [0.2, 0, -0.1], shinR: [0.6, 0, 0], y: -0.12 }], [0.26, GUARD]] },
-  airborne: { length: 9, rate: 14, keys: [[0, { spine: [0.35, 0, 0], head: [0.5, 0, 0], armL: [-1.7, 0, 0.6], foreL: [-0.4, 0, 0], armR: [-1.5, 0, -0.7], foreR: [-0.5, 0, 0], thighL: [-0.9, 0, 0.2], shinL: [0.5, 0, 0], thighR: [-0.5, 0, -0.25], shinR: [0.8, 0, 0], y: 0 }]] },
-  lying: { length: 9, rate: 14, keys: [[0, { armL: [-0.3, 0, 1.1], foreL: [-0.4, 0, 0], armR: [-0.2, 0, -0.9], foreR: [-0.7, 0, 0], thighL: [-0.12, 0, 0.18], shinL: [0.2, 0, 0], thighR: [-0.5, 0, -0.1], shinR: [0.9, 0, 0] }]] },
+  /* Going down. `fall` picks one and times its landing. */
+  tumble: { ...take("flingB", 99, [0.6]), hold: true },
+  trip: { ...take("trip", 99, [0.45]), hold: true },
+  airborne: { ...take("fling", 99, [0.6]), hold: true },
   getup: take("getup", 1.15),
-  drop: { length: 9, rate: 18, keys: [[0, { spine: [0.1, 0, 0], armL: [-0.5, 0, 0.9], foreL: [-0.6, 0, 0], armR: [-0.5, 0, -0.9], foreR: [-0.6, 0, 0], thighL: [-0.5, 0, 0.1], shinL: [0.7, 0, 0], thighR: [-0.1, 0, -0.1], shinR: [0.4, 0, 0] }]] },
-  land: { length: 0.5, rate: 24, keys: [[0, { spine: [0.75, 0, 0], head: [-0.5, 0, 0], armL: [-0.4, 0, 0.6], foreL: [-0.4, 0, 0], armR: [-0.9, 0, -0.1], foreR: [-0.1, 0, 0], thighL: [-1.7, 0, 0.2], shinL: [1.9, 0, 0], thighR: [-0.5, 0, -0.2], shinR: [1.9, 0, 0], y: -0.45 }], [0.3, GUARD]] },
+  drop: { ...take("leap", 9), hold: true },
+  land: take("land", 0.62),
 } satisfies Record<string, Clip>;
 
 export type ClipName = keyof typeof CLIPS;
 
 /** Takes where the body, not the feet, carries the weight. */
-const TUMBLES = ["roll", "getup", "backflip", "knee"];
+const TUMBLES = ["roll", "getup", "backflip", "knee", "fling", "flingB", "trip"];
 /** Travelling loops, with the pace in m/s each was performed at. */
 const GAITS: [string, number][] = [["walk", 1.5], ["jog", 3.3], ["run", 4.6]];
 const UPPER: MotionBone[] = ["clavL", "armL", "foreL", "clavR", "armR", "foreR"];
 const UP = new THREE.Vector3(0, 1, 0);
-const RIGHT = new THREE.Vector3(1, 0, 0);
 const q1 = new THREE.Quaternion();
 const q2 = new THREE.Quaternion();
 const v1 = new THREE.Vector3();
@@ -133,6 +137,8 @@ export class Fighter {
   private clip: Clip | null = null;
   private clipTime = 0;
   private hits: number[] = [];
+  /** Where in the take, and when, the present stretch began. */
+  private began = { at: 0, frame: 0 };
   private mirrored = false;
   /* Every change of motion fades from the pose it interrupted. */
   private source = "";
@@ -161,8 +167,6 @@ export class Fighter {
   y = 0;
   z = 0;
   yaw = 0;
-  /** Backwards lean of the whole body in radians; -PI/2 is flat on the back. */
-  tip = 0;
   /** Extra visual spin on top of the heading. */
   spin = 0;
   /** 1 for combat stance, 0 for standing at ease. */
@@ -269,14 +273,35 @@ export class Fighter {
     this.clipTime = 0;
     this.hits = hits ?? clip?.hits ?? [];
     this.mirrored = mirrored;
-    if (clip?.take) this.source = "";
-    if (name === "getup") {
-      /* The capture starts flat on its back, so the tilt moves into the hips. */
-      const { hips } = this.bones;
-      hips.quaternion.premultiply(q1.setFromAxisAngle(RIGHT, this.tip));
-      hips.position.y = 0.16;
-      this.tip = 0;
+    if (clip?.take) {
+      this.source = "";
+      /* A short wind-up starts part way in rather than rushing the whole swing. */
+      const [first] = this.motion.takes[clip.take].marks;
+      this.began = { at: 0, frame: this.hits.length ? Math.max(0, first - this.hits[0] * 55) : 0 };
     }
+    if (name === "getup") {
+      /* The capture lies with its head behind it; turn the frame to match however they fell. */
+      const { hips } = this.bones;
+      v1.set(0, 1, 0).applyQuaternion(hips.quaternion);
+      const turn = Math.atan2(v1.x, v1.z) - Math.PI;
+      this.yaw += turn;
+      hips.quaternion.premultiply(q1.setFromAxisAngle(UP, -turn));
+    }
+  }
+
+  /** Off their feet, to hit the floor in `seconds`. Struck again on the way
+      down they keep tumbling, only faster or slower. */
+  fall(seconds: number, light = false) {
+    const { clip } = this;
+    if (clip && this.y > 0.3 && (clip === CLIPS.airborne || clip === CLIPS.tumble)) {
+      const frame = this.frame(clip);
+      if (frame < this.motion.takes[clip.take!].marks[0]) {
+        this.began = { at: this.clipTime, frame };
+        this.hits = [this.clipTime + seconds];
+        return;
+      }
+    }
+    this.play(light ? "trip" : Math.random() < 0.6 ? "airborne" : "tumble", [seconds]);
   }
 
   /** World position of a bone, for effects. */
@@ -330,7 +355,7 @@ export class Fighter {
       this.motion.bones.forEach((b, i) => this.from[i].copy(this.bones[b].quaternion));
       this.fromHips = this.bones.hips.position.y;
       this.fade = 0;
-      this.fadeFor = clip?.take ? 0.1 : captured && !overlay ? 0.24 : 0.12;
+      this.fadeFor = clip?.take === "getup" ? 0.3 : clip?.take ? 0.1 : captured && !overlay ? 0.24 : 0.12;
       this.source = source;
     }
 
@@ -392,9 +417,8 @@ export class Fighter {
 
     this.root.position.set(this.x, 0, this.z);
     this.root.rotation.y = this.yaw + this.spin;
-    this.pivot.rotation.set(this.tip + this.flip + this.surge, 0, this.roll - this.bank);
-    /* Lying down, the body's own thickness rests on the roof. */
-    this.pivot.position.y = 0.95 + this.y / this.scale - Math.abs(Math.sin(this.tip)) * 0.81;
+    this.pivot.rotation.set(this.flip + this.surge, 0, this.roll - this.bank);
+    this.pivot.position.y = 0.95 + this.y / this.scale;
     this.shadow.position.y = 0.02;
     this.shadow.visible = this.y > -0.7 && this.y < 5;
     this.shadow.scale.setScalar(1 + Math.max(0, this.y) * 0.3);
@@ -407,14 +431,13 @@ export class Fighter {
   private frame(clip: Clip) {
     const { marks, frames } = this.motion.takes[clip.take!];
     const { hits, clipTime: t } = this;
-    /* A short wind-up starts part way in rather than rushing the whole swing. */
-    let t0 = 0;
-    let f0 = hits.length ? Math.max(0, marks[0] - hits[0] * 55) : 0;
+    let { at: t0, frame: f0 } = this.began;
     for (let i = 0; i < Math.min(hits.length, marks.length); i++) {
       if (t < hits[i]) return f0 + ((marks[i] - f0) * (t - t0)) / (hits[i] - t0);
       t0 = hits[i];
       f0 = marks[i];
     }
+    if (clip.hold) return f0 + (t - t0) * 30;
     return f0 + ((frames - 1 - f0) * (t - t0)) / Math.max(0.1, clip.length - t0);
   }
 
@@ -471,6 +494,9 @@ export class Fighter {
         for (const b of [foot, bones[`shin${s}`], bones[`thigh${s}`]]) v1.applyQuaternion(b.quaternion).add(b.position);
         low = Math.min(low, v1.applyQuaternion(bones.hips.quaternion).y - (ball ? toeL.y - 0.02 : 0));
       }
+      /* Or a knee, when he goes down on one. */
+      const thigh = bones[`thigh${s}`];
+      low = Math.min(low, v1.copy(bones[`shin${s}`].position).applyQuaternion(thigh.quaternion).add(thigh.position).applyQuaternion(bones.hips.quaternion).y - 0.07);
     }
     const feet = now.toe - low;
     /* Off the ground the game's own arc does the lifting. */
@@ -503,7 +529,7 @@ export class Fighter {
   private stand(k: number, poseY: number) {
     const { goal, bones } = this;
     /* On the ground the soles stay flat and the lower foot carries the weight. */
-    const grounded = this.y <= 0.02 && Math.abs(this.flip) < 0.05 && Math.abs(this.roll) < 0.05 && Math.abs(this.tip) < 0.3 && poseY > -0.42;
+    const grounded = this.y <= 0.02 && Math.abs(this.flip) < 0.05 && Math.abs(this.roll) < 0.05 && poseY > -0.42;
     let reach = 0;
     for (const s of ["L", "R"] as const) {
       const thigh = goal[`thigh${s}`];

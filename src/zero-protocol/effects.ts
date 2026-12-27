@@ -94,6 +94,60 @@ const SPARKS = 420;
 const SHARDS = 260;
 const RINGS = 8;
 const STREAKS = 150;
+const CRACKS = 6;
+
+/** Broken concrete seen from above: a crushed heart and jagged arms. */
+function crackTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 512;
+  const x = c.getContext("2d")!;
+  const heart = x.createRadialGradient(256, 256, 0, 256, 256, 120);
+  heart.addColorStop(0, "rgba(4,4,5,.9)");
+  heart.addColorStop(1, "rgba(4,4,5,0)");
+  x.fillStyle = heart;
+  x.fillRect(0, 0, 512, 512);
+  const arm = (px: number, py: number, a: number, width: number, left: number) => {
+    while (left > 0 && width > 0.5) {
+      const step = 9 + Math.random() * 20;
+      const nx = px + Math.cos(a) * step;
+      const ny = py + Math.sin(a) * step;
+      /* A pale lip beside each dark split gives it depth. */
+      for (const [shift, style, w] of [[1.4, "rgba(74,71,66,.5)", width], [0, "rgba(3,3,4,.95)", width]] as const) {
+        x.strokeStyle = style;
+        x.lineWidth = w;
+        x.beginPath();
+        x.moveTo(px + shift, py + shift);
+        x.lineTo(nx + shift, ny + shift);
+        x.stroke();
+      }
+      if (Math.random() < 0.13) arm(nx, ny, a + (Math.random() < 0.5 ? 0.8 : -0.8), width * 0.6, left * 0.5);
+      [px, py] = [nx, ny];
+      a += (Math.random() - 0.5) * 0.55;
+      width *= 0.9;
+      left -= step;
+    }
+  };
+  for (let i = 0; i < 14; i++) arm(256, 256, (i / 14) * Math.PI * 2 + Math.random() * 0.3, 5 + Math.random() * 4, 130 + Math.random() * 110);
+  /* Slabs snap off between the arms, so it reads as broken plate, not roots. */
+  for (const r of [46, 88, 142]) {
+    for (let i = 0; i < 14; i++) {
+      if (Math.random() < r / 330) continue;
+      const at = (k: number, d: number) => [256 + Math.cos((k / 14) * Math.PI * 2) * d, 256 + Math.sin((k / 14) * Math.PI * 2) * d] as const;
+      const near = r * (0.85 + Math.random() * 0.3);
+      const corners = [at(i, near), at(i + 0.5, near * 1.12), at(i + 1, r * (0.85 + Math.random() * 0.3))];
+      x.fillStyle = `rgba(3,3,4,${0.15 + Math.random() * 0.4})`;
+      x.strokeStyle = "rgba(3,3,4,.95)";
+      x.lineWidth = 1.5 + Math.random() * 2.5;
+      x.beginPath();
+      for (const p of corners) x.lineTo(...p);
+      x.stroke();
+      x.lineTo(...at(i + 1, r * 0.55));
+      x.lineTo(...at(i, r * 0.55));
+      x.fill();
+    }
+  }
+  return new THREE.CanvasTexture(c);
+}
 
 export class Effects {
   readonly group = new THREE.Group();
@@ -110,6 +164,8 @@ export class Effects {
   private readonly sparks: { g: THREE.BufferGeometry; next: number };
   private readonly shards: { g: THREE.InstancedBufferGeometry; next: number };
   private readonly streaks: { g: THREE.InstancedBufferGeometry; next: number };
+  private readonly cracks: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[] = [];
+  private nextCrack = 0;
   private readonly rings: { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>; age: number; size: number; life: number }[] = [];
 
   constructor(weather: Weather, drops: number) {
@@ -170,7 +226,7 @@ export class Effects {
         uniforms: this.uniforms,
         vertexShader: /* glsl */ `
           attribute vec3 origin; attribute vec3 vel; attribute vec3 spin; attribute float born; attribute float size;
-          uniform float uTime; varying float vA; varying float vS;
+          uniform float uTime; varying float vA; varying float vS; varying float vStone;
           void main() {
             float t = uTime - born;
             float land = (vel.y + sqrt(vel.y * vel.y + 19.6 * max(origin.y, 0.0))) / 9.8;
@@ -183,11 +239,11 @@ export class Effects {
             if (inside > 0.5 && t > land) q.y *= 0.08;
             vec3 p = origin + vel * m; p.y -= 4.9 * m * m;
             if (inside > 0.5) p.y = max(p.y, 0.02);
-            vA = smoothstep(7.0, 5.0, t);
+            vA = smoothstep(7.0, 5.0, t); vStone = spin.z;
             vS = 0.35 + 0.65 * abs(sin(a.x + a.y * 1.7));
             gl_Position = t < 7.0 ? projectionMatrix * viewMatrix * vec4(p + q, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
           }`,
-        fragmentShader: `varying float vA; varying float vS; void main() { gl_FragColor = vec4(vec3(0.5, 0.86, 0.78) * vS, vA * 0.6); ${OUTPUT} }`,
+        fragmentShader: `varying float vA; varying float vS; varying float vStone; void main() { gl_FragColor = vec4(mix(vec3(0.5, 0.86, 0.78), vec3(0.17, 0.165, 0.155), vStone) * vS, vA * mix(0.6, 1.0, vStone)); ${OUTPUT} }`,
         transparent: true, depthWrite: false, side: THREE.DoubleSide,
       }),
     );
@@ -233,6 +289,15 @@ export class Effects {
     this.streaks = { g: wg, next: 0 };
     this.group.add(windMesh);
 
+    const slab = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    const broken = crackTexture();
+    for (let i = 0; i < CRACKS; i++) {
+      const mesh = new THREE.Mesh(slab, new THREE.MeshBasicMaterial({ map: broken, transparent: true, depthWrite: false, opacity: 0 }));
+      mesh.visible = false;
+      this.cracks.push(mesh);
+      this.group.add(mesh);
+    }
+
     const ringGeometry = new THREE.RingGeometry(0.86, 1, 48).rotateX(-Math.PI / 2);
     for (let i = 0; i < RINGS; i++) {
       const mesh = new THREE.Mesh(
@@ -274,6 +339,33 @@ export class Effects {
       a.spin.setXYZ(i, Math.random() * 12, Math.random() * 12, 0);
       a.born.setX(i, this.clock.value);
       a.size.setX(i, 0.08 + Math.random() * 0.28);
+    }
+    for (const name of ["origin", "vel", "spin", "born", "size"]) a[name].needsUpdate = true;
+  }
+
+  /** Splits the roof. The oldest of a few gives way to the newest. */
+  crack(x: number, z: number, size: number) {
+    const m = this.cracks[this.nextCrack++ % CRACKS];
+    m.position.set(x, 0.012 + (this.nextCrack % CRACKS) * 0.0015, z);
+    m.rotation.y = Math.random() * 6.3;
+    m.scale.setScalar(size);
+    m.material.opacity = 1.6;
+    m.visible = true;
+  }
+
+  /** Chips of concrete, thrown up and out. */
+  debris(x: number, z: number, count: number, speed: number) {
+    const a = this.shards.g.attributes as Record<string, THREE.InstancedBufferAttribute>;
+    for (let k = 0; k < count; k++) {
+      const i = this.shards.next;
+      this.shards.next = (i + 1) % SHARDS;
+      const turn = Math.random() * 6.3;
+      const out = speed * (0.25 + Math.random() * 0.6);
+      a.origin.setXYZ(i, x + Math.cos(turn) * 0.25, 0.05, z + Math.sin(turn) * 0.25);
+      a.vel.setXYZ(i, Math.cos(turn) * out, speed * (0.4 + Math.random() * 0.7), Math.sin(turn) * out);
+      a.spin.setXYZ(i, Math.random() * 14, Math.random() * 14, 1);
+      a.born.setX(i, this.clock.value);
+      a.size.setX(i, 0.03 + Math.random() ** 3 * 0.15);
     }
     for (const name of ["origin", "vel", "spin", "born", "size"]) a[name].needsUpdate = true;
   }
@@ -358,6 +450,10 @@ export class Effects {
     (this.uniforms.uFocus.value as THREE.Vector3).copy(focus);
     this.push.w *= Math.exp(-3.2 * dt);
     this.stepCases(dt);
+    for (const m of this.cracks) {
+      m.material.opacity -= dt * 0.12;
+      m.visible = m.material.opacity > 0;
+    }
     for (const r of this.rings) {
       if (!r.mesh.visible) continue;
       r.age += dt;

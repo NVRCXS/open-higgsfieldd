@@ -64,7 +64,7 @@ export const ATTACKS = {
   shot: { clip: "shoot", hits: [0.02], windup: 1.5, damage: 1, reach: 0, lunge: 0, from: 3, to: 19, gun: true },
   burst: { clip: "shoot", hits: [0.02, 0.14, 0.26], windup: 1.1, damage: 0.7, reach: 0, lunge: 0, from: 5, to: 22, gun: true },
   flurry: { clip: "jab", hits: [0.13], windup: 0.6, damage: 0.6, reach: 2.2, lunge: 6, from: 0, to: 2.2, then: "elbow" },
-  quake: { clip: "slam", hits: [0.42], windup: 1.2, damage: 1.5, reach: 6.2, lunge: 3, from: 0, to: 6, leap: 2.2, low: true, shock: 6.2, heavy: true },
+  quake: { clip: "pound", hits: [0.6], windup: 1.2, damage: 1.5, reach: 6.2, lunge: 3, from: 0, to: 6, leap: 1.7, low: true, shock: 6.2, heavy: true },
 } satisfies Record<string, Attack>;
 export type AttackName = "jab" | "cross" | "elbow" | "kick" | "sweep" | "hammer" | "dash" | "leap" | "spin" | "palms" | "shot" | "burst" | "flurry" | "quake";
 
@@ -134,26 +134,26 @@ export const FINISHERS: Record<FinisherKind, FinisherScript[]> = {
     { t: 0, clip: "palms" }, { t: 0.24, hit: 1, foe: "staggerB" }, { t: 0.5, clip: "pointBlank" }, { t: 0.64, shot: true, hit: 1, foe: "staggerA" },
     { t: 0.9, clip: "backfist" }, { t: 1.2, hit: 1, foe: "staggerB" }, { t: 1.52, clip: "pointBlank" }, { t: 1.67, shot: true, hit: 2, launch: [14, 4] },
   ] }],
-  aerial: [{ name: "Zenith", length: 1.7, gap: 0.95, reach: 3.7, rise: [0, 1.12, 2.7], flip: [0.9, 1.12, 1], beats: [
-    { t: 0, clip: "airOne", foe: "airborne" }, { t: 0.12, hit: 1 }, { t: 0.32, clip: "airTwo" }, { t: 0.46, hit: 1 }, { t: 0.62, clip: "airThree" }, { t: 0.76, hit: 1 },
-    { t: 0.92, clip: "slam" }, { t: 1.12, hit: 2, launch: [2, -17], blast: 3 },
+  aerial: [{ name: "Zenith", length: 2.75, gap: 0.95, reach: 3.7, rise: [0, 1.86, 2.7], beats: [
+    { t: 0, clip: "airOne", foe: "airborne" }, { t: 0.12, hit: 1 }, { t: 0.36, clip: "airTwo" }, { t: 0.5, hit: 1 }, { t: 0.72, clip: "airThree" }, { t: 0.92, hit: 1 }, { t: 1.12, hit: 1 },
+    { t: 1.34, clip: "slam" }, { t: 1.64, hit: 1, launch: [1.5, -19] }, { t: 1.98, hit: 2, blast: 3 },
   ] }],
   wall: [{ name: "Hard stop", length: 1.6, gap: 1.05, reach: 3.6, beats: [
     { t: 0.16, clip: "cross" }, { t: 0.32, hit: 1, foe: "staggerA" }, { t: 0.62, clip: "backfist" }, { t: 0.92, hit: 2, launch: [21, 3.4] },
   ] }],
-  crowd: [{ name: "Eye of the storm", length: 2.1, gap: 1.2, reach: 4.6, beats: [
+  crowd: [{ name: "Eye of the storm", length: 2.5, gap: 1.2, reach: 4.6, beats: [
     { t: 0, clip: "hurricane" }, { t: 0.28, hit: 1, blast: 2.6, foe: "staggerA" }, { t: 0.5, hit: 1, foe: "staggerB" }, { t: 0.68, hit: 1, foe: "staggerA" },
-    { t: 1.1, clip: "slam" }, { t: 1.32, hit: 2, launch: [12, 5], blast: 5.2 },
+    { t: 1.08, clip: "pound" }, { t: 1.52, hit: 2, launch: [12, 5], blast: 5.2 },
   ] }],
   deadTime: [{ name: "Dead time", length: 1.9, gap: 0, reach: 3.2, everyone: true, beats: [
     { t: 0.24, shot: true, hit: 2 }, { t: 0.5, shot: true, hit: 2 }, { t: 0.76, shot: true, hit: 2 }, { t: 1.02, shot: true, hit: 2 }, { t: 1.28, shot: true, hit: 2 },
   ] }],
-  ultimate: [{ name: "Zero Protocol", length: 5.5, gap: 1.05, reach: 3.7, rise: [1.92, 4.05, 3.2], flip: [3.7, 4.05, 1], beats: [
+  ultimate: [{ name: "Zero Protocol", length: 6, gap: 1.05, reach: 3.7, rise: [1.92, 4.3, 3.2], beats: [
     { t: 0, clip: "jab" }, { t: 0.13, hit: 1, foe: "staggerA" }, { t: 0.32, clip: "cross" }, { t: 0.48, hit: 1, foe: "staggerB" }, { t: 0.7, clip: "elbow" }, { t: 0.86, hit: 1, foe: "staggerA" },
     { t: 1.08, clip: "kick" }, { t: 1.36, hit: 1, foe: "staggerB" }, { t: 1.64, clip: "launcher" }, { t: 1.92, hit: 2, foe: "airborne" },
-    { t: 2.22, clip: "airOne" }, { t: 2.34, hit: 1 }, { t: 2.52, clip: "airTwo" }, { t: 2.66, hit: 1 }, { t: 2.82, clip: "airThree" }, { t: 2.96, hit: 1 },
-    { t: 3.22, shot: true, hit: 1 }, { t: 3.36, shot: true, hit: 1 }, { t: 3.5, shot: true, hit: 1 },
-    { t: 3.74, clip: "slam" }, { t: 4.05, hit: 2, launch: [1, -20], blast: 8 },
+    { t: 2.22, clip: "airOne" }, { t: 2.34, hit: 1 }, { t: 2.52, clip: "airTwo" }, { t: 2.66, hit: 1 }, { t: 2.82, clip: "airThree" }, { t: 3.02, hit: 1 },
+    { t: 3.3, shot: true, hit: 1 }, { t: 3.42, shot: true, hit: 1 }, { t: 3.54, shot: true, hit: 1 },
+    { t: 3.7, clip: "slam" }, { t: 4.01, hit: 2, launch: [1, -21] }, { t: 4.36, hit: 2, blast: 8 },
   ] }],
 };
 

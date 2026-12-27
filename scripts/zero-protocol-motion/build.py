@@ -61,6 +61,9 @@ def quaternion(m):
 SIXTY = {"75", "88", "141", "143"}
 
 
+FALLS = {"90_12", "90_13", "90_18"}
+
+
 class Take:
     def __init__(self, name):
         self.s = 2 if name.split("_")[0] in SIXTY else 1
@@ -72,6 +75,8 @@ class Take:
             self.align[bone] = between(np.array([0, -1.0, 0]), b.offset[b.index[child]])
         toes = np.minimum(b.p("LeftToeBase")[:, 1], b.p("RightToeBase")[:, 1])
         self.floor = np.percentile(toes, 8)
+        if name in FALLS:  # mostly spent lying down, toes in the air
+            self.floor = np.percentile(b.pos[:, :, 1].min(1), 3) - 0.03 / self.k
 
     def point(self, name, f):
         return self.b.p(name)[f * self.s] * self.k
@@ -87,6 +92,67 @@ class Take:
         toe = np.minimum(self.b.p("LeftToeBase")[f, 1], self.b.p("RightToeBase")[f, 1])
         hips = (self.b.p("Hips")[f, 1] + self.b.offset[self.b.index["LeftUpLeg"]][1] - self.floor) * self.k
         return q, hips, np.maximum(0, toe - self.floor) * self.k
+
+
+def matrix(q):
+    x, y, z, w = np.moveaxis(q, -1, 0)
+    rows = [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w), 2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w), 2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]
+    return np.stack(rows, -1).reshape(*q.shape[:-1], 3, 3)
+
+
+def warp(take, frames):
+    """Reads a take at the given fractional frames."""
+    i = np.clip(np.floor(frames).astype(int), 0, len(take[0]) - 1)
+    j = np.minimum(i + 1, len(take[0]) - 1)
+    return mix([v[i] for v in take], [v[j] for v in take], frames - np.floor(frames))
+
+
+def fists(take, sides, first, last, ahead, bow):
+    """Leans in and drives the fists into the floor from `first` to `last`,
+    easing in and out over the frames around."""
+    q, hips, toe = take
+    m = matrix(q)
+    B = BONES.index
+    off = lambda a, b: np.subtract(at[b], at[a])
+    for f in range(len(q)):
+        w = np.interp(f, [first - 5, first, last, last + 9], [0, 1, 1, 0])
+        w = w * w * (3 - 2 * w)
+        if w == 0:
+            continue
+        c, s = np.cos(bow * w), np.sin(bow * w)
+        lean = np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+        m[f, B("spine")] = m[f, B("spine")] @ lean
+        m[f, B("neck")] = m[f, B("neck")] @ lean.T
+        pelvis = m[f, B("hips")]
+        spine = pelvis @ m[f, B("spine")]
+        chest = spine @ m[f, B("chest")]
+        # Root height, as the game will set it.
+        p = np.array([0, hips[f] + at["hips"][1] - at["thighL"][1], 0]) + pelvis @ off("hips", "spine") + spine @ off("spine", "chest")
+        for side in sides:
+            clav, arm, fore = (B(b + side) for b in ("clav", "arm", "fore"))
+            girdle = chest @ m[f, clav]
+            shoulder = p + chest @ off("chest", "clav" + side) + girdle @ off("clav" + side, "arm" + side)
+            upper, lower = dist("arm" + side, "fore" + side), dist("fore" + side, "hand" + side) + dist("hand" + side, "fing" + side) * 0.9
+            goal = np.array([shoulder[0] * ahead[0], 0.05, shoulder[2] + ahead[1]])
+            d = goal - shoulder
+            n = min(np.linalg.norm(d), (upper + lower) * 0.985)
+            d /= np.linalg.norm(d)
+            # Elbows break back and outward, as they do under load.
+            pole = np.array([0.5 if side == "L" else -0.5, 0.2, -1.0])
+            pole -= d * (pole @ d)
+            pole /= np.linalg.norm(pole)
+            along = (upper ** 2 - lower ** 2 + n ** 2) / (2 * n)
+            elbow = d * along + pole * np.sqrt(max(0, upper ** 2 - along ** 2))
+            hinge = np.cross(pole, d)
+            frame = lambda y: np.stack([hinge, y, np.cross(hinge, y)], -1)
+            a = frame(-elbow / np.linalg.norm(elbow))
+            g = frame(-(d * n - elbow) / np.linalg.norm(d * n - elbow))
+            for bone, want in ((arm, girdle.T @ a), (fore, a.T @ g)):
+                x, y = quaternion(m[f:f + 1, bone])[0], quaternion(want[None])[0]
+                y = -y if x @ y < 0 else y
+                z = x * (1 - w) + y * w
+                m[f, bone] = matrix(z / np.linalg.norm(z))
+    return np.stack([quaternion(m[:, b]) for b in range(len(BONES))], 1), hips, toe
 
 
 def flat(v):
@@ -149,6 +215,33 @@ out["aerial"] = (*t.cut(82, 100, np.array([-step[2], 0, step[0]])), [], 0)
 print("sidestep hips vs travel", np.degrees(np.arctan2(*forward(t, 85)[[0, 2]]) - np.arctan2(-step[2], step[0])).round())
 t = get("140_08")
 out["getup"] = (*t.cut(90, 172, -flat(t.point("Head", 62) - t.point("Hips", 62))), [60], 0)
+
+# ---------- air and ground ----------
+# A corkscrew over the top: the heel comes down at 12 m/s, then he lands on one
+# knee, one arm thrown back. Only the fist's last few centimetres are added.
+t = get("85_02")
+z = 126
+out["slam"] = (*fists(t.cut(z, 184, np.array([1.0, 0, -0.1])), "R", 155 - z, 164 - z, (0.6, 0.12), 0.35), [139 - z, 155 - z], 0)
+# A leap off a ledge, with the arms of a man splitting logs.
+t = get("82_04")
+z = 54
+ahead = flat(t.point("Hips", 74) - t.point("Hips", 54))
+body = t.cut(z, 122, ahead)
+chop = get("80_71")
+arms = warp(chop.cut(140, 240, forward(chop, 180)), np.interp(np.arange(len(body[0])) + z, [54, 63, 70, 79, 122], [5, 16, 60, 86, 100]))
+upper = [BONES.index(b + s) for b in ("clav", "arm", "fore") for s in "LR"]
+body[0][:, upper] = arms[0][:, upper]
+out["pound"] = (*fists(body, "LR", 80 - z, 88 - z, (0.55, 0.16), 0.45), [80 - z], 0)
+out["leap"] = (*t.cut(48, 68, ahead), [], 0)
+out["land"] = (*t.cut(75, 124, ahead), [], 0)
+out["knees"] = (*t.cut(47, 100, ahead), [58 - 47], 0)
+t = get("87_01")
+out["airThree"] = (*t.cut(49, 76, flat(t.point("RightFoot", 57) - t.point("Hips", 57))), [57 - 49, 65 - 49], 0)
+# People hitting the floor, on their own terms.
+back = np.array([0, 0, 1.0])
+out["fling"] = (*get("90_12").cut(119, 162, back), [142 - 119], 0)
+out["flingB"] = (*get("90_13").cut(128, 172, back), [150 - 128], 0)
+out["trip"] = (*get("90_18").cut(16, 50, back), [32 - 16], 0)
 
 # ---------- loops ----------
 t = get("14_01")
