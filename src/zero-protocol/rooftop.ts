@@ -120,7 +120,6 @@ function floorRoughness(size: number) {
   const s = size / (ROOF_HALF * 2);
   ctx.fillStyle = "rgb(0,88,0)";
   ctx.fillRect(0, 0, size, size);
-  ctx.filter = `blur(${0.12 * s}px)`;
   for (let i = 0; i < 1400; i++) {
     ctx.fillStyle = `rgba(0,${45 + Math.random() * 100},0,.16)`;
     ctx.beginPath();
@@ -142,6 +141,9 @@ function floorRoughness(size: number) {
     }
     ctx.fill();
   }
+  /* One blur over the lot: a filter left on while drawing blurs every shape on its own. */
+  ctx.filter = `blur(${0.12 * s}px)`;
+  ctx.drawImage(canvas, 0, 0);
   return canvas;
 }
 

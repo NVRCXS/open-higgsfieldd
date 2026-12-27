@@ -3,13 +3,15 @@ import * as THREE from "three";
 import { Motion } from "./motion";
 import { glowLevel } from "./parts";
 import type { EnemyRole } from "./rounds";
+import { open } from "./squeeze";
 
 /* The people: skinned human models built by scripts/zero-protocol-cast from
    MakeHuman's CC0 data. One packed file each, holding the mesh at three levels
    of detail, its skeleton and its two textures. */
 
 export type Role = "hero" | EnemyRole;
-export const ROLES: Role[] = ["hero", "warden", "striker", "elite", "boss"];
+/** In the order the rounds call for them. */
+export const FOES: EnemyRole[] = ["warden", "striker", "elite", "boss"];
 
 export type BoneName =
   | "hips" | "spine" | "chest" | "neck" | "head"
@@ -47,13 +49,13 @@ export class Model {
   readonly rest = {} as Record<BoneName, THREE.Quaternion>;
   private readonly levels: THREE.BufferGeometry[];
 
-  constructor(header: Header, bytes: ArrayBuffer, base: number, readonly albedo: THREE.Texture, readonly relief: THREE.Texture) {
+  constructor(header: Header, data: ArrayBuffer, readonly albedo: THREE.Texture, readonly relief: THREE.Texture) {
     this.bones = header.bones;
     this.parent = header.parent;
     for (const b of header.bones) this.at[b] = new THREE.Vector3(...header.at[b]);
     this.orient();
 
-    const view = <T extends ArrayBufferView>(T: { new (b: ArrayBuffer, o: number, n: number): T; BYTES_PER_ELEMENT: number }, [o, n]: Span) => new T(bytes, base + o, n / T.BYTES_PER_ELEMENT);
+    const view = <T extends ArrayBufferView>(T: { new (b: ArrayBuffer, o: number, n: number): T; BYTES_PER_ELEMENT: number }, [o, n]: Span) => new T(data, o, n / T.BYTES_PER_ELEMENT);
     const packed = view(Uint16Array, header.position);
     const position = new Float32Array(header.count * 3);
     for (let i = 0; i < header.count; i++) {
@@ -111,9 +113,7 @@ export class Model {
 
 /** Reads one packed character. No network or blob URLs: only bytes in hand. */
 export async function unpack(bytes: ArrayBuffer): Promise<Model> {
-  const size = new DataView(bytes).getUint32(0, true);
-  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, size))) as Header;
-  const base = 4 + size;
+  const { header, base, data } = open<Header>(bytes);
   const picture = async ([o, n]: Span, color: boolean) => {
     const image = await createImageBitmap(new Blob([new Uint8Array(bytes, base + o, n)], { type: "image/webp" }), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
     const t = new THREE.Texture(image);
@@ -124,17 +124,18 @@ export async function unpack(bytes: ArrayBuffer): Promise<Model> {
     return t;
   };
   const [albedo, relief] = await Promise.all([picture(header.albedo, true), picture(header.relief, false)]);
-  return new Model(header, bytes, base, albedo, relief);
+  return new Model(header, data, albedo, relief);
 }
 
-export type Cast = Record<Role, Model> & { motion: Motion };
+/** Kade and how everyone moves come first; the rest join as they arrive. */
+export type Cast = Partial<Record<Role, Model>> & { hero: Model; motion: Motion };
 
 /** Says where a packed file's bytes come from: a server or the page. */
 export type Source = (name: Role | "motion") => Promise<ArrayBuffer>;
 
 export async function loadCast(source: Source): Promise<Cast> {
-  const [motion, ...people] = await Promise.all([source("motion").then((b) => new Motion(b)), ...ROLES.map(async (role) => [role, await unpack(await source(role))] as const)]);
-  return { ...(Object.fromEntries(people) as Record<Role, Model>), motion };
+  const [motion, hero] = await Promise.all([source("motion").then((b) => new Motion(b)), source("hero").then(unpack)]);
+  return { motion, hero };
 }
 
 /** Photographic skin, cloth and gear under the game's lighting. */

@@ -4,7 +4,7 @@ import type { EffectComposer } from "three/examples/jsm/postprocessing/EffectCom
 import { circleBox, firstHit, GLASS_BREAK_SPEED, ROOF_HALF, STATICS } from "./arena";
 import type { Box, Contact } from "./arena";
 import { Sound } from "./audio";
-import { loadCast } from "./cast";
+import { FOES, loadCast, unpack } from "./cast";
 import type { Cast, Source } from "./cast";
 import { City, createWeather } from "./city";
 import { Effects, Ribbon } from "./effects";
@@ -145,6 +145,7 @@ export class Game {
   private readonly mobile = matchMedia("(pointer: coarse)").matches;
   private readonly player: Fighter;
   private readonly enemies: Enemy[] = [];
+  private readonly dot = radialTexture([[0, "#fff"], [0.3, "rgba(255,255,255,.7)"], [1, "transparent"]]);
   private readonly calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   private state: "menu" | "play" | "paused" | "won" | "lost" = "menu";
@@ -260,12 +261,14 @@ export class Game {
   private nextBolt = 7;
   private gust = 0.3;
 
-  /** Fetches the people first, then opens on them. */
+  /** Opens on Kade as soon as he is here. Everyone else arrives behind the menu. */
   static async load(host: HTMLElement, source: Source) {
-    return new Game(host, await loadCast(source));
+    const game = new Game(host, await loadCast(source));
+    void game.recruit(source);
+    return game;
   }
 
-  private constructor(host: HTMLElement, cast: Cast) {
+  private constructor(host: HTMLElement, private readonly cast: Cast) {
     this.player = new Fighter("hero", 1.02, cast);
     this.hud = new Hud(host);
     try {
@@ -308,19 +311,6 @@ export class Game {
     this.scene.add(...this.ribbons.map((n) => n.mesh));
     this.lamps = [new Floodlight(this.scene, -26, -26, 9.7, 0xdff2ff, 0), new Floodlight(this.scene, 26, 26, 9.7, 0xffe3bd, 40)];
 
-    const dot = radialTexture([[0, "#fff"], [0.3, "rgba(255,255,255,.7)"], [1, "transparent"]]);
-    for (const role of POOL) {
-      const body = new Fighter(role, STATS[role].scale, cast, 1);
-      const mark = glowSprite(dot, 0xff3a20, 0.55);
-      mark.material.depthTest = false;
-      const bar = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xe9e3d8, depthTest: false, transparent: true, opacity: 0.9, fog: false }));
-      mark.visible = bar.visible = false;
-      this.scene.add(body.root, mark, bar);
-      this.enemies.push({
-        body, role, state: "gone", t: 0, hp: 0, maxHp: 1, vx: 0, vy: 0, vz: 0, cooldown: 0, orbit: 1, float: 0, bounced: false, lastX: 0, lastZ: 0,
-        poise: 0, open: 0, streak: 0, alert: 0, attack: ATTACKS.jab, thrown: 0, counted: false, phase: 1, mark, bar,
-      });
-    }
     const { signal } = this.abort;
     this.input = new Input(this.hud, this.settings, signal, () => this.togglePause(), () => this.state === "play");
     this.hud.onMenu((ui) => this.ui(ui), signal);
@@ -338,8 +328,43 @@ export class Game {
     this.showMenu();
     /* Build every shader now, hidden effects included, so no first punch,
        shard or bullet ever stalls a frame. */
-    r.compile(this.scene, this.camera);
-    this.raf = requestAnimationFrame(this.loop);
+    void r.compileAsync(this.scene, this.camera).then(() => {
+      if (!this.abort.signal.aborted) this.raf = requestAnimationFrame(this.loop);
+    });
+  }
+
+  /** Brings the others in, soonest needed first. A round simply waits for whoever is late. */
+  private async recruit(source: Source) {
+    const { signal } = this.abort;
+    for (const role of FOES) {
+      while (!this.cast[role]) {
+        try {
+          this.cast[role] = await unpack(await source(role));
+        } catch (error) {
+          console.warn(error);
+          await new Promise((done) => setTimeout(done, 2000));
+        }
+        if (signal.aborted) return;
+      }
+      this.renderer.initTexture(this.cast[role]!.albedo);
+      this.renderer.initTexture(this.cast[role]!.relief);
+      for (const r of POOL) if (r === role) this.enlist(role);
+      if (this.entrance > 0) this.reinforce();
+    }
+  }
+
+  private enlist(role: EnemyRole) {
+    const body = new Fighter(role, STATS[role].scale, this.cast, role === "boss" ? this.preset.lead : this.preset.crowd);
+    body.root.visible = false;
+    const mark = glowSprite(this.dot, 0xff3a20, 0.55);
+    mark.material.depthTest = false;
+    const bar = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xe9e3d8, depthTest: false, transparent: true, opacity: 0.9, fog: false }));
+    mark.visible = bar.visible = false;
+    this.scene.add(body.root, mark, bar);
+    this.enemies.push({
+      body, role, state: "gone", t: 0, hp: 0, maxHp: 1, vx: 0, vy: 0, vz: 0, cooldown: 0, orbit: 1, float: 0, bounced: false, lastX: 0, lastZ: 0,
+      poise: 0, open: 0, streak: 0, alert: 0, attack: ATTACKS.jab, thrown: 0, counted: false, phase: 1, mark, bar,
+    });
   }
 
   /* ---------- lifecycle ---------- */
@@ -659,7 +684,8 @@ export class Game {
     const dt = realDt * this.timeScale;
     this.weather.uTime.value += dt;
     this.stepWeather(dt);
-    if (this.entrance > 0) {
+    /* His entrance holds for him if he is still on the way. */
+    if (this.entrance > 0 && this.cast.boss) {
       this.entrance -= realDt;
       if (this.entrance <= 0) this.hud.state("play");
     }

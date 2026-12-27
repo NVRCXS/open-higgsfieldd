@@ -15,3 +15,4 @@ Then, with Python 3, numpy and Pillow:
     npm install
     python build.py <makehuman> <assets> out
     node simplify.mjs out ../../public/zero-protocol/cast
+    node --experimental-strip-types squeeze.mjs ../../public/zero-protocol/cast/*.zpc

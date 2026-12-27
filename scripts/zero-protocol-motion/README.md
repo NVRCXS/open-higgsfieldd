@@ -10,5 +10,6 @@ use in commercial projects. They are not kept in this repository:
 
     git clone --depth 1 https://github.com/una-dinosauria/cmu-mocap
     python build.py <cmu-mocap> ../../public/zero-protocol/cast/hero.zpc ../../public/zero-protocol/cast/motion.zpc
+    node --experimental-strip-types ../zero-protocol-cast/squeeze.mjs ../../public/zero-protocol/cast/motion.zpc
 
 Needs Python 3 and numpy.

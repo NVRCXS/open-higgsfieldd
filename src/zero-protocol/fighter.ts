@@ -192,7 +192,7 @@ export class Fighter {
   private readonly hipsAt: number;
 
   constructor(readonly role: Role, readonly scale: number, cast: Cast, level = 0) {
-    const model = (this.model = cast[role]);
+    const model = (this.model = cast[role]!);
     this.motion = cast.motion;
     this.now = cast.motion.blank();
     this.spare = cast.motion.blank();

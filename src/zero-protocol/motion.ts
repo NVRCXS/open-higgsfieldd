@@ -1,5 +1,7 @@
 import * as THREE from "three";
 
+import { open } from "./squeeze";
+
 /* Real people moving: motion capture cut and fitted to this skeleton by
    scripts/zero-protocol-motion. */
 
@@ -33,11 +35,10 @@ export class Motion {
   private readonly width: number;
 
   constructor(bytes: ArrayBuffer) {
-    const size = new DataView(bytes).getUint32(0, true);
-    const header = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, size))) as { bones: MotionBone[]; takes: Record<string, Take> };
+    const { header, data } = open<{ bones: MotionBone[]; takes: Record<string, Take> }>(bytes);
     this.bones = header.bones;
     this.takes = header.takes;
-    this.data = new Int16Array(bytes, 4 + size);
+    this.data = new Int16Array(data);
     this.width = this.bones.length * 4 + 2;
     this.swap = this.bones.map((b) => this.bones.indexOf((b.endsWith("L") ? b.slice(0, -1) + "R" : b.endsWith("R") ? b.slice(0, -1) + "L" : b) as MotionBone));
   }

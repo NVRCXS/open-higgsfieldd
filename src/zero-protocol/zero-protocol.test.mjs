@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import { circleBox, createPanels, firstHit, segmentBox, STATICS } from "./arena.ts";
 import { COMBO_LIST, MOVES, nextMove } from "./moves.ts";
+import { expand, open, squeeze } from "./squeeze.ts";
 import { bossPhase, chooseFinisher, difficulty, LADDER, MOVE_SINCE } from "./rounds.ts";
 
 test("circleBox separates from outside and from inside", () => {
@@ -138,9 +139,8 @@ test("the finisher fits the moment and does not repeat", () => {
 
 test("every captured move has its take, with a frame for each blow", async () => {
   const bytes = await readFile(new URL("../../public/zero-protocol/cast/motion.zpc", import.meta.url));
-  const size = bytes.readUInt32LE(0);
-  const { bones, takes } = JSON.parse(bytes.subarray(4, 4 + size));
-  const data = new Int16Array(bytes.buffer.slice(bytes.byteOffset + 4 + size, bytes.byteOffset + bytes.length));
+  const { header: { bones, takes }, data: numbers } = open(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
+  const data = new Int16Array(numbers);
   const source = await readFile(new URL("fighter.ts", import.meta.url), "utf8");
   const used = [...source.matchAll(/take\("(\w+)", ([\d.]+)(?:, \[([^\]]*)\])?\)/g)];
   assert.ok(used.length > 15);
@@ -162,4 +162,11 @@ test("every captured move has its take, with a frame for each blow", async () =>
     assert.ok(marks.every((m, i) => m < frames && (!i || m > marks[i - 1])), name);
     assert.ok(start + frames * (bones.length * 4 + 2) <= data.length, name);
   }
+});
+
+test("squeezed numbers come back exactly, whatever they are", () => {
+  const plain = new Uint8Array(48).map((_, i) => (i * 97 + (i % 5) * 61) & 255);
+  plain.set([0, 0, 255, 255, 0, 128, 255, 127]);
+  const sections = [[0, 24, 2, 4], [24, 12, 1, 3], [36, 12, 2, 1]];
+  assert.deepEqual(expand(squeeze(plain, sections), sections), plain);
 });

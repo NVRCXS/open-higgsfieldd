@@ -1,16 +1,16 @@
+import type { Source } from "../src/zero-protocol/cast";
 import { Game } from "../src/zero-protocol/game";
 
-/** Filled in by build.mjs: each character's packed file, as base64. */
-declare const ZP_CAST: Record<string, string>;
+/** Put in the page by build.mjs: fetches a packed file, or unwraps one it carries. */
+declare const ZP_GET: Source;
 
-const host = document.getElementById("game")!;
 const status = document.getElementById("status")!;
-Game.load(host, async (role) => Uint8Array.from(atob(ZP_CAST[role]), (c) => c.charCodeAt(0)).buffer)
+Game.load(document.getElementById("game")!, ZP_GET)
   .then((game) => {
     status.remove();
     Object.assign(window, { zeroProtocol: game });
   })
   .catch((error: unknown) => {
     console.error(error);
-    status.textContent = "Zero Protocol could not start 3D graphics. Update your phone's browser component, then reopen it.";
+    document.getElementById("say")!.textContent = "Zero Protocol could not start. Check your connection and reload, or update your browser if it keeps happening.";
   });
