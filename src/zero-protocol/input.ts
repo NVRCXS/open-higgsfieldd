@@ -2,14 +2,14 @@ import type { Hud } from "./hud";
 import type { Settings } from "./settings";
 
 export type Action =
-  | "attack" | "heavy" | "jump" | "dodge" | "block" | "shoot" | "lock" | "focus" | "finisher"
-  | "reload" | "interact" | "swap" | "weapon1" | "weapon2" | "weapon3" | "sprint" | "next" | "previous";
+  | "attack" | "heavy" | "jump" | "dodge" | "block" | "grab" | "lock" | "focus" | "finisher"
+  | "sprint" | "next" | "previous";
 
 /** Actions that matter for as long as they are down. */
-const HELD = new Set<Action>(["block", "shoot", "sprint"]);
+const HELD = new Set<Action>(["block", "sprint"]);
 const STICK_RADIUS = 52;
 /** Standard gamepad mapping, by button index. */
-const PAD: (Action | null)[] = ["jump", "dodge", "attack", "heavy", "block", "finisher", "lock", "shoot", "swap", null, "sprint", "focus", "reload", "interact", "previous", "next"];
+const PAD: (Action | null)[] = ["jump", "dodge", "attack", "heavy", "block", "finisher", "lock", "grab", null, null, "sprint", "focus", null, null, "previous", "next"];
 
 /** Keyboard, mouse, touch and gamepad reduced to one move vector, a look delta,
     a queue of presses and a set of held actions. */
@@ -114,7 +114,7 @@ export class Input {
     canvas.addEventListener("pointercancel", release, { signal });
 
     /* Buttons keep their pointer, so a thumb may slide off one without letting
-       go. Dragging on Shoot also turns the camera: aim and fire with one thumb. */
+       go. */
     hud.on("[data-act]", "pointerdown", (event) => {
       const e = event as PointerEvent;
       const b = e.currentTarget as HTMLElement;
@@ -125,9 +125,7 @@ export class Input {
       const action = b.dataset.act as Action;
       this.queue.push(action);
       if (HELD.has(action)) this.touches.set(e.pointerId, action);
-      if (action === "shoot") this.lookAt ??= { id: e.pointerId, x: e.clientX, y: e.clientY, travel: 99, at: 0 };
     }, signal);
-    hud.on("[data-act]", "pointermove", (e) => drag(e as PointerEvent), signal);
     /* detail is 0 for keyboard and assistive-technology activation. */
     hud.on("[data-act]", "click", (e) => {
       if ((e as MouseEvent).detail === 0 && playing()) this.queue.push((e.currentTarget as HTMLElement).dataset.act as Action);
@@ -137,7 +135,6 @@ export class Input {
         const e = event as PointerEvent;
         (e.currentTarget as HTMLElement).classList.remove("down");
         this.touches.delete(e.pointerId);
-        if (this.lookAt?.id === e.pointerId) this.lookAt = null;
       }, signal);
     }
   }

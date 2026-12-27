@@ -42,8 +42,7 @@ export interface Settings {
 
 export const DEFAULT_KEYS: Record<string, Action> = {
   Mouse0: "attack", KeyJ: "attack", Mouse2: "heavy", KeyK: "heavy", Space: "jump", KeyQ: "dodge", KeyG: "block",
-  KeyF: "finisher", KeyC: "focus", KeyV: "shoot", Mouse1: "shoot", KeyX: "lock", KeyR: "reload", KeyE: "interact",
-  Digit1: "weapon1", Digit2: "weapon2", Digit3: "weapon3", ShiftLeft: "sprint",
+  KeyF: "finisher", KeyC: "focus", KeyE: "grab", KeyV: "grab", Mouse1: "grab", KeyX: "lock", ShiftLeft: "sprint",
 };
 
 export const DEFAULTS: Settings = {
@@ -80,6 +79,11 @@ export const loadSettings = () => {
   const s = read("zero-protocol-settings", DEFAULTS);
   /* A stale or hand-edited preset name must not leave the renderer without one. */
   if (s.quality !== "auto" && !(s.quality in PRESETS)) s.quality = "auto";
+  /* Keys saved by an older version may name actions that are gone, or miss new ones. */
+  const known = new Set(Object.values(DEFAULT_KEYS));
+  s.keys = Object.fromEntries(Object.entries(s.keys ?? {}).filter(([, a]) => known.has(a)));
+  const bound = new Set(Object.values(s.keys));
+  for (const [code, action] of Object.entries(DEFAULT_KEYS)) if (!bound.has(action)) s.keys[code] ??= action;
   return s;
 };
 export const saveSettings = (s: Settings) => write("zero-protocol-settings", s);

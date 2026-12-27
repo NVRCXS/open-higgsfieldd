@@ -441,7 +441,7 @@ def soldier(shape, cloth, plate, trim, skin, lens, gear):
     vest(p, surface, plate, trim, 400, 0.024 if gear != "elite" else 0.03, gear != "elite")
     knee_pads(p, surface, plate, 110)
     p.skin(skin_tone(b.picture(f"skins/{skin}/*.png"), (0.85, 0.78, 0.72)), 420, 300, glove=0x161616)
-    if gear == "gunner":
+    if gear == "striker":
         balaclava(p, 0x2b2620, 200)
         p.eyes(calm)
         goggles(p, lens, size=200)
@@ -493,12 +493,12 @@ def warden():
     return soldier(b.build_shape({"caucasian": 0.7, "asian": 0.3}, 0.6, 0.1, 0.1, 0.7), 0x33363b, 0x464a50, 0xff4a1c, "young_caucasian_male2", 0xff4a1c, "warden")
 
 
-def gunner():
-    return soldier(b.build_shape({"caucasian": 0.5, "african": 0.5}, 0.35, -0.1, 0.1, 0.8), 0x5d5142, 0x6e6049, 0xff4a1c, "young_african_male", 0xff6a2c, "gunner")
+def striker():
+    return soldier(b.build_shape({"caucasian": 0.5, "african": 0.5}, 0.35, -0.1, 0.1, 0.8), 0x5d5142, 0x6e6049, 0xff4a1c, "young_african_male", 0xff6a2c, "striker")
 
 
 def elite():
     return soldier(b.build_shape({"caucasian": 1.0}, 0.95, 0.25, 0.1, 0.8, torso__torso_vshape_incr=0.6), 0x1a1b1e, 0x16181b, 0xff4a1c, "young_caucasian_male", 0xff3a10, "elite")
 
 
-CAST = {"hero": hero, "boss": boss, "warden": warden, "gunner": gunner, "elite": elite}
+CAST = {"hero": hero, "boss": boss, "warden": warden, "striker": striker, "elite": elite}

@@ -63,10 +63,6 @@
 .zp-threat::before { content: ""; position: absolute; left: -26px; top: -37vh; width: 52px; height: 15px; background: var(--red); clip-path: polygon(50% 0, 100% 100%, 78% 100%, 50% 46%, 22% 100%, 0 100%); }
 
 /* ---------- ammunition, combo, names ---------- */
-.zp-ammo { position: absolute; bottom: calc(12px + env(safe-area-inset-bottom)); left: 50%; min-width: 132px; min-height: 52px; margin-left: -66px; pointer-events: auto; text-shadow: 0 1px 4px #000; }
-.zp-ammo b { display: block; font: 800 34px/.9 var(--display); font-variant-numeric: tabular-nums; }
-.zp-ammo span { font-size: 14px; }
-.zp-ammo.low b { color: var(--red); }
 
 .zp-combo { position: absolute; right: calc(22px + env(safe-area-inset-right)); top: 15%; text-align: right; opacity: 0; transition: opacity .2s; text-shadow: 0 2px 10px rgba(0, 0, 0, .85); }
 .zp-combo.on { opacity: 1; }
@@ -78,7 +74,7 @@
 /* A finisher's name is stamped on a slab at the left edge, clear of the fighters. */
 .zp .zp-move.big { left: 0; right: auto; top: 25%; bottom: auto; padding: 8px 48px 10px calc(22px + env(safe-area-inset-left)); max-width: 46vw; font-size: clamp(38px, 13vh, 104px); font-weight: 900; line-height: .84; background: var(--bone); color: var(--ink); clip-path: polygon(0 0, 100% 0, calc(100% - 26px) 100%, 0 100%); }
 /* While one plays there is nothing to press. */
-.zp[data-finishing] :is(.zp-pad, .zp-ammo, .zp-stick, .zp-foe, .zp-threat) { opacity: 0; pointer-events: none; transition: opacity .15s; }
+.zp[data-finishing] :is(.zp-pad, .zp-stick, .zp-foe, .zp-threat) { opacity: 0; pointer-events: none; transition: opacity .15s; }
 
 /* ---------- touch ---------- */
 .zp-stick, .zp-pad { display: none; }
@@ -99,22 +95,19 @@
 .zp .zp-pad [data-act="heavy"] { --d: 68px; --r: 154px; --b: 44px; }
 .zp .zp-pad [data-act="dodge"] { --d: 68px; --r: 138px; --b: 126px; }
 .zp .zp-pad [data-act="jump"] { --d: 64px; --r: 56px; --b: 156px; }
-.zp .zp-pad [data-act="shoot"] { --d: 68px; --r: 220px; --b: 102px; }
+.zp .zp-pad [data-act="grab"] { --d: 68px; --r: 220px; --b: 102px; }
 .zp .zp-pad [data-act="block"] { --d: 60px; --r: 230px; --b: 30px; }
 /* These come and go with their use, outside the fixed arc. */
-.zp .zp-pad :is([data-act="swap"], [data-act="interact"], [data-act="finisher"], [data-act="focus"]) { display: none; }
-.zp .zp-pad .on:is([data-act="swap"], [data-act="interact"], [data-act="finisher"], [data-act="focus"]), .zp[data-arranging] .zp-pad button { display: grid; }
+.zp .zp-pad :is([data-act="finisher"], [data-act="focus"]) { display: none; }
+.zp .zp-pad .on:is([data-act="finisher"], [data-act="focus"]), .zp[data-arranging] .zp-pad button { display: grid; }
 .zp .zp-pad [data-act="focus"] { --d: 54px; --r: 124px; --b: 200px; }
-.zp .zp-pad [data-act="swap"] { --d: 52px; --r: 294px; --b: 64px; }
-.zp .zp-pad [data-act="interact"] { --d: 68px; --r: 310px; --b: 136px; --line: var(--bone); }
 .zp .zp-pad [data-act="finisher"] { --d: 84px; --r: 216px; --b: 192px; --line: var(--red); --fill: var(--red); color: var(--ink); font-size: 15px; opacity: 1; }
 .zp .zp-pad button.down { --fill: var(--bone); color: var(--ink); }
 .zp .zp-pad [data-act="attack"].down { --fill: var(--ash); }
-/* Without touch, the two prompts that depend on the moment still show. */
-.zp:not([data-touch]) .zp-pad:has(.on:is([data-act="finisher"], [data-act="interact"])) { display: block; }
-.zp:not([data-touch]) .zp-pad button:not(.on), .zp:not([data-touch]) .zp-pad :is([data-act="swap"], [data-act="focus"]) { display: none; }
+/* Without touch, the finisher prompt still shows. */
+.zp:not([data-touch]) .zp-pad:has(.on[data-act="finisher"]) { display: block; }
+.zp:not([data-touch]) .zp-pad button:not(.on), .zp:not([data-touch]) .zp-pad [data-act="focus"] { display: none; }
 .zp:not([data-touch]) .zp-pad [data-act="finisher"] span::after { content: " F"; }
-.zp:not([data-touch]) .zp-pad [data-act="interact"] span::after { content: " E"; }
 .zp[data-arranging] .zp-hud { visibility: visible; opacity: 1; z-index: 3; }
 .zp[data-arranging] .zp-panel { visibility: hidden; }
 .zp-arrange { display: none; position: absolute; z-index: 4; left: 50%; top: 18px; transform: translateX(-50%); padding: 14px 20px; background: var(--steel); text-align: center; }

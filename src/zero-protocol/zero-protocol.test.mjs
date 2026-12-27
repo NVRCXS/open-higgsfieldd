@@ -4,7 +4,6 @@ import { test } from "node:test";
 
 import { circleBox, createPanels, firstHit, segmentBox, STATICS } from "./arena.ts";
 import { COMBO_LIST, MOVES, nextMove } from "./moves.ts";
-import { Arsenal, WEAPONS } from "./guns.ts";
 import { bossPhase, chooseFinisher, difficulty, LADDER, MOVE_SINCE } from "./rounds.ts";
 
 test("circleBox separates from outside and from inside", () => {
@@ -47,26 +46,26 @@ const run = (buttons, context = "ground") => {
 };
 
 test("ground strings branch on Strike and Heavy, then start over", () => {
-  assert.deepEqual(run("LLLL"), ["jab", "cross", "kick", "launcher"]);
-  assert.deepEqual(run("LLLH"), ["jab", "cross", "kick", "hurricane"]);
+  assert.deepEqual(run("LLLLL"), ["jab", "cross", "hook", "kick", "launcher"]);
+  assert.deepEqual(run("LLLHH"), ["jab", "cross", "hook", "hurricane", "butterfly"]);
   assert.deepEqual(run("LLHH"), ["jab", "cross", "sweep", "axe"]);
-  assert.deepEqual(run("LHL"), ["jab", "elbow", "backfist"]);
-  assert.deepEqual(run("LHH"), ["jab", "elbow", "palms"]);
-  assert.deepEqual(run("LLLLL").at(-1), "jab");
+  assert.deepEqual(run("LHLLL"), ["jab", "elbow", "backfist", "bodyShots", "uppercut"]);
+  assert.deepEqual(run("HLLH"), ["hammer", "lowKick", "frontKick", "highKick"]);
+  assert.deepEqual(run("LLLLLL").at(-1), "jab");
 });
 
 test("a launch opens a fresh air string, and landing closes it", () => {
-  const launch = nextMove("LLL", "L", "ground");
+  const launch = nextMove("LLLL", "L", "ground");
   const first = nextMove(launch.path, "L", "air");
   assert.equal(first.name, "airOne");
-  assert.equal(nextMove(first.path, "H", "air").name, "slam");
+  assert.equal(nextMove(first.path, "H", "air").name, "airTwist");
   assert.equal(nextMove(first.path, "L", "ground").name, "jab");
   assert.deepEqual(run("LLLL", "air"), ["airOne", "airTwo", "airThree", "slam"]);
 });
 
 test("every move is reachable, lands before it can be cancelled, and is listed if named", () => {
   const seen = new Set();
-  for (const context of ["ground", "air", "jump", "dodge", "sprint", "counter", "gun"]) {
+  for (const context of ["ground", "air", "jump", "dodge", "sprint", "counter", "away", "floor"]) {
     for (const round of [1, 10]) {
       for (let n = 0; n < 32; n++) {
         let path = "";
@@ -88,7 +87,7 @@ test("every move is reachable, lands before it can be cancelled, and is listed i
 
 test("no press ever yields a locked move, and every round adds something real", () => {
   for (let round = 1; round <= 10; round++) {
-    for (const context of ["ground", "air", "jump", "dodge", "sprint", "counter", "gun"]) {
+    for (const context of ["ground", "air", "jump", "dodge", "sprint", "counter", "away", "floor"]) {
       for (let n = 0; n < 32; n++) {
         let path = "";
         for (const b of n.toString(2).padStart(5, "0").replace(/0/g, "L").replace(/1/g, "H")) {
@@ -102,10 +101,10 @@ test("no press ever yields a locked move, and every round adds something real", 
   assert.deepEqual(LADDER.map((r) => r.enemies.length), [4, 6, 8, 10, 12, 14, 16, 18, 20, 1]);
 });
 
-test("elites and gunners are spread through a round, not bunched", () => {
+test("elites and strikers are spread through a round, not bunched", () => {
   for (const { enemies } of LADDER.slice(4, 9)) {
     const half = enemies.length / 2;
-    for (const role of ["elite", "gunner"]) {
+    for (const role of ["elite", "striker"]) {
       const early = enemies.filter((r, i) => r === role && i < half).length;
       const all = enemies.filter((r) => r === role).length;
       assert.ok(Math.abs(early - all / 2) <= 1, `${role} ${early} of ${all}`);
@@ -116,45 +115,24 @@ test("elites and gunners are spread through a round, not bunched", () => {
 test("enemies only get harder", () => {
   for (let r = 2; r <= 10; r++) {
     const [a, b] = [difficulty(r - 1), difficulty(r)];
-    for (const k of ["hp", "damage", "speed", "attackers", "shooters", "block", "dodge", "counter"]) assert.ok(b[k] >= a[k], `${k} at ${r}`);
+    for (const k of ["hp", "damage", "speed", "attackers", "block", "dodge", "counter"]) assert.ok(b[k] >= a[k], `${k} at ${r}`);
     assert.ok(b.windup < a.windup && b.windup > 0.7);
   }
   assert.deepEqual([1, 0.67, 0.5, 0.33, 0].map(bossPhase), [1, 1, 2, 3, 3]);
 });
 
-test("a magazine empties, reloads from reserve, and respects the fire rate", () => {
-  const a = new Arsenal();
-  assert.equal(a.fire(), "shot");
-  assert.equal(a.fire(), "wait");
-  for (let i = 0; i < 11; i++) {
-    a.step(1);
-    assert.equal(a.fire(), "shot");
-  }
-  a.step(1);
-  assert.equal(a.fire(), "empty");
-  assert.ok(a.startReload());
-  assert.equal(a.fire(), "wait");
-  assert.ok(a.step(5));
-  assert.deepEqual([a.magazine, a.reserve], [12, WEAPONS.sidearm.reserve - 12]);
-  assert.equal(a.startReload(), false, "full");
-  assert.equal(a.select("twin", 6), false, "locked");
-  assert.ok(a.select("twin", 7));
-  assert.equal(a.cycle(7) && a.current, "sidearm");
-});
-
 test("the finisher fits the moment and does not repeat", () => {
-  const base = { round: 9, distance: 2, airborne: false, ammo: 12, armed: false, wall: false, crowd: 1, bulletTime: false, bossOpen: false, last: null };
+  const base = { round: 9, distance: 2, airborne: false, wall: false, crowd: 1, bulletTime: false, bossOpen: false, last: null };
   const pick = (o) => chooseFinisher({ ...base, ...o });
   assert.equal(pick({}), "martial");
-  assert.equal(pick({ last: "martial" }), "gunfu");
-  assert.equal(pick({ armed: true }), "gunfu");
-  assert.equal(pick({ distance: 8 }), "gun");
+  assert.equal(pick({ last: "martial" }), "martial");
+  assert.equal(pick({ distance: 8 }), null);
   assert.equal(pick({ wall: true }), "wall");
   assert.equal(pick({ crowd: 4 }), "crowd");
   assert.equal(pick({ airborne: true }), "aerial");
   assert.equal(pick({ bulletTime: true, distance: 9 }), "deadTime");
-  assert.equal(pick({ round: 1, armed: true, wall: true, crowd: 4, bulletTime: true }), "martial");
-  assert.equal(pick({ ammo: 0, distance: 8 }), null);
+  assert.equal(pick({ round: 1, wall: true, crowd: 4, bulletTime: true }), "martial");
+  assert.equal(pick({ distance: 15, bulletTime: true }), null);
   assert.equal(pick({ bossOpen: true, distance: 9 }), "ultimate");
 });
 
@@ -169,6 +147,16 @@ test("every captured move has its take, with a frame for each blow", async () =>
   for (const [, name, , hits] of used) {
     assert.ok(takes[name], name);
     if (hits) assert.equal(takes[name].marks.length, hits.split(",").length, name);
+  }
+  /* Every capture a move may be dealt exists, and has a frame for each of its blows. */
+  const clips = new Map(used.map(([, name, , hits]) => [name, hits?.split(",").length ?? 0]));
+  const named = new Map([...source.matchAll(/^  (\w+): .*?take\("(\w+)"/gm)].map(([, clip, take]) => [clip, take]));
+  for (const [key, move] of Object.entries(MOVES)) {
+    for (const c of move.also ?? []) {
+      const take = named.get(c.replace("-", ""));
+      assert.ok(take, `${key} deals ${c}`);
+      assert.ok(clips.get(take) >= Math.min(move.hits.length, clips.get(named.get(move.clip)) ?? 1), `${key} deals ${c}`);
+    }
   }
   for (const [name, { start, frames, marks }] of Object.entries(takes)) {
     assert.ok(marks.every((m, i) => m < frames && (!i || m > marks[i - 1])), name);

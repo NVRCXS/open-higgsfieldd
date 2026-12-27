@@ -157,9 +157,6 @@ export class Effects {
   readonly fall = new THREE.Vector3(3.2, -15, 1.1);
   private readonly uniforms: Record<string, THREE.IUniform>;
   private readonly rainMesh: THREE.Mesh;
-  private readonly cases = Array.from({ length: 28 }, () => ({ p: new THREE.Vector3(), v: new THREE.Vector3(), r: 0, life: 0 }));
-  private readonly caseMesh: THREE.InstancedMesh;
-  private nextCase = 0;
   private readonly clock: Weather["uTime"];
   private readonly sparks: { g: THREE.BufferGeometry; next: number };
   private readonly shards: { g: THREE.InstancedBufferGeometry; next: number };
@@ -174,9 +171,6 @@ export class Effects {
       ...(weather as unknown as Record<string, THREE.IUniform>),
       uDrift: { value: this.drift }, uFall: { value: this.fall }, uStretch: { value: 0.5 }, uPush: { value: this.push }, uFocus: { value: new THREE.Vector3() },
     };
-    this.caseMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.011, 0.011, 0.042, 7), new THREE.MeshStandardMaterial({ color: 0xe0a84a, metalness: 0.9, roughness: 0.25 }), this.cases.length);
-    this.caseMesh.frustumCulled = false;
-    this.group.add(this.caseMesh);
     this.rainMesh = rain(drops, this.uniforms);
     this.group.add(this.rainMesh, splashes(drops > 2000 ? 260 : 140, this.uniforms));
 
@@ -409,39 +403,6 @@ export class Effects {
     g.setDrawRange(0, Math.floor((g.attributes.position.count * share) / 3) * 3);
   }
 
-  /** Throws one spent case out of the ejection port. */
-  casing(at: THREE.Vector3, dx: number, dz: number) {
-    const c = this.cases[this.nextCase];
-    this.nextCase = (this.nextCase + 1) % this.cases.length;
-    c.p.copy(at);
-    c.v.set(dx * (1.6 + Math.random()) + (Math.random() - 0.5), 2.4 + Math.random() * 1.2, dz * (1.6 + Math.random()) + (Math.random() - 0.5));
-    c.r = Math.random() * 6;
-    c.life = 2.2;
-  }
-
-  private stepCases(dt: number) {
-    this.cases.forEach((c, i) => {
-      if (c.life <= -1) return;
-      c.life -= dt;
-      if (c.life > 0) {
-        c.v.y -= 11 * dt;
-        c.p.addScaledVector(c.v, dt);
-        c.r += dt * 22 * Math.min(1, Math.abs(c.v.y));
-        if (c.p.y < 0.02) {
-          c.p.y = 0.02;
-          c.v.set(c.v.x * 0.5, Math.abs(c.v.y) > 0.6 ? -c.v.y * 0.4 : 0, c.v.z * 0.5);
-        }
-        caseTurn.set(c.r, c.r * 0.7, Math.PI / 2);
-        caseMatrix.makeRotationFromEuler(caseTurn).setPosition(c.p);
-      } else {
-        c.life = -1;
-        caseMatrix.makeScale(0, 0, 0);
-      }
-      this.caseMesh.setMatrixAt(i, caseMatrix);
-      this.caseMesh.instanceMatrix.needsUpdate = true;
-    });
-  }
-
   update(dt: number, focus: THREE.Vector3, gust: number, timeScale: number) {
     this.fall.set(3.2 + gust * 3, -15, 1.1 + gust);
     this.drift.addScaledVector(this.fall, dt);
@@ -449,7 +410,6 @@ export class Effects {
     this.uniforms.uStretch.value = 0.09 + 0.46 * timeScale;
     (this.uniforms.uFocus.value as THREE.Vector3).copy(focus);
     this.push.w *= Math.exp(-3.2 * dt);
-    this.stepCases(dt);
     for (const m of this.cracks) {
       m.material.opacity -= dt * 0.12;
       m.visible = m.material.opacity > 0;
@@ -512,7 +472,5 @@ export class Ribbon {
   }
 }
 
-const caseMatrix = new THREE.Matrix4();
-const caseTurn = new THREE.Euler();
 const dir = new THREE.Vector3();
 const tint = new THREE.Color();

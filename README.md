@@ -124,7 +124,7 @@ OPEN_HIGGSFIELD_READ_WRITE_TOKEN=     # Vercel Blob read-write token
 | `pnpm dev` | Dev server on port 3000 |
 | `pnpm build` | Production build |
 | `pnpm start` | Serve the production build |
-| `pnpm test` | Zero Protocol rules: moves, guns, rounds, finishers, collision |
+| `pnpm test` | Zero Protocol rules: moves, rounds, finishers, collision |
 | `cd mobile && npm install && npm run android` | Build Zero Protocol into the Android project (`npm run ios` on a Mac) |
 | `pnpm brand` | Rebuild the icons and OG card in `public/` |
 

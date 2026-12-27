@@ -15,11 +15,9 @@ const PAD: [Action, string, string][] = [
   ["heavy", "Heavy", "M12 3v10M6.5 8.5 12 14l5.5-5.5M4 20h4l1.5-2.5M20 20h-4l-1.5-2.5"],
   ["dodge", "Dodge", "M12 5l-7 7 7 7M20 5l-7 7 7 7"],
   ["jump", "Jump", "M5 12l7-7 7 7M5 19l7-7 7 7"],
-  ["shoot", "Shoot", "M3 7h18v4h-8.5l-1 3.5H8L7 20H3.5L5 11H3z"],
+  ["grab", "Grab", "M6 13V7M9.5 11V4.5M13 11V4.5M16.5 12V6.5M6 13c0 5 2 7.5 6 7.5s6.5-2 6.5-7l2-4"],
   ["block", "Block", "M12 3l8 3v6.5L12 21l-8-8.5V6z"],
   ["focus", "Slow", "M5 3h14M5 21h14M7 3v4l10 10v4M17 3v4L7 17v4"],
-  ["swap", "Swap", "M4 8h15l-4-4M20 16H5l4 4"],
-  ["interact", "Resupply", "M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8"],
   ["finisher", "Finish", "M8 4h8l3 4v8l-3 4H8l-3-4V8zM19 3 5 21"],
 ];
 const icon = (path: string) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
@@ -40,7 +38,6 @@ const TEMPLATE = `
   <div class="zp-foe"><span></span><div class="zp-meter" role="meter" aria-label="Enemy health" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>
   <div class="zp-combo" aria-hidden="true"><b></b><span></span></div>
   <div class="zp-move" aria-hidden="true"></div>
-  <button type="button" class="zp-ammo" data-act="reload" aria-label="Reload"><b></b><span></span></button>
   <div class="zp-stick" aria-hidden="true"><i></i></div>
   <div class="zp-pad">${PAD.map(([a, label, path]) => `<button type="button" data-act="${a}">${icon(path)}<span>${label}</span></button>`).join("")}</div>
 </div>
@@ -75,9 +72,8 @@ const MOVEMENT: [string, string][] = [
 ];
 
 const KEY_LABELS: [Action, string][] = [
-  ["attack", "Strike"], ["heavy", "Heavy"], ["shoot", "Shoot"], ["block", "Block and counter"], ["dodge", "Dodge"], ["jump", "Jump"],
-  ["sprint", "Sprint"], ["lock", "Lock on, next target"], ["focus", "Bullet time"], ["finisher", "Finisher"], ["reload", "Reload"],
-  ["interact", "Resupply at a crate"], ["weapon1", "Sidearm"], ["weapon2", "Breaker"], ["weapon3", "Twin pistols"],
+  ["attack", "Strike"], ["heavy", "Heavy"], ["grab", "Grab and throw"], ["block", "Block and counter"], ["dodge", "Dodge"], ["jump", "Jump"],
+  ["sprint", "Sprint"], ["lock", "Lock on, next target"], ["focus", "Bullet time"], ["finisher", "Finisher"],
 ];
 const keyName = (code: string) =>
   ({ Mouse0: "Left mouse", Mouse1: "Middle mouse", Mouse2: "Right mouse", ShiftLeft: "Shift" })[code] ?? code.replace(/^(Key|Digit)/, "");
@@ -88,7 +84,7 @@ export class Hud {
   /** True while the touch buttons are being dragged about. */
   arranging = false;
   private readonly root: HTMLElement;
-  private readonly el: Record<"combo" | "health" | "focus" | "rush" | "wave" | "foe" | "ammo" | "target" | "move" | "page" | "card", HTMLElement>;
+  private readonly el: Record<"combo" | "health" | "focus" | "rush" | "wave" | "foe" | "target" | "move" | "page" | "card", HTMLElement>;
   private readonly foeBar: HTMLElement;
   private readonly threats: HTMLElement[];
   private readonly last = new Map<Element | string, string>();
@@ -103,7 +99,7 @@ export class Hud {
     this.canvas = this.root.querySelector("canvas")!;
     this.stick = this.find(".zp-stick");
     const f = (n: string) => this.find(`.zp-${n}`);
-    this.el = { combo: f("combo"), health: f("health"), focus: f("focus"), rush: f("rush"), wave: f("wave"), foe: f("foe"), ammo: f("ammo"), target: f("target"), move: f("move"), page: f("page"), card: f("card") };
+    this.el = { combo: f("combo"), health: f("health"), focus: f("focus"), rush: f("rush"), wave: f("wave"), foe: f("foe"), target: f("target"), move: f("move"), page: f("page"), card: f("card") };
     this.foeBar = this.find(".zp-foe .zp-meter");
     this.threats = [...this.root.querySelectorAll<HTMLElement>(".zp-threat")];
   }
@@ -183,7 +179,7 @@ export class Hud {
       list.append(row);
     }
     const more = document.createElement("p");
-    more.textContent = "Finish appears when an enemy is stunned or nearly beaten, and after every ten hits in a row. Which finisher you get depends on range, ammunition, what is behind them and how many are around you.";
+    more.textContent = "Finish appears when an enemy is stunned or nearly beaten, and after every ten hits in a row. Which finisher you get depends on what is behind them, whether they are in the air and how many are around you.";
     const moves = document.createElement("dl");
     moves.className = "zp-list";
     for (const [name, how] of MOVEMENT) {
@@ -192,7 +188,7 @@ export class Hud {
       moves.append(row);
     }
     const head = (text: string) => Object.assign(document.createElement("h2"), { textContent: text });
-    this.el.page.replaceChildren(head("Strings"), list, head("Movement"), moves, head("Finishers"), more);
+    this.el.page.replaceChildren(head("Strings"), list, head("Throws"), Object.assign(document.createElement("p"), { textContent: "Grab someone close. Push forward for Hammer throw, which lets go the way you push. Pull back for a throw over the top. Leave the stick alone and they take turns. Elites have to be worn down first." }), head("Movement"), moves, head("Finishers"), more);
   }
 
   /** Rebinding: choose an action, then press the key it should use. */
@@ -399,15 +395,8 @@ export class Hud {
     if (name) this.meter(this.foeBar, health);
   }
 
-  ammo(label: string, magazine: number, reserve: number, reloading: boolean) {
-    if (!this.changed(this.el.ammo, `${label}${magazine}/${reserve}${reloading}`)) return;
-    this.el.ammo.firstElementChild!.textContent = reloading ? "Reloading" : `${magazine} / ${reserve}`;
-    this.el.ammo.lastElementChild!.textContent = label;
-    this.el.ammo.classList.toggle("low", !reloading && magazine <= 2);
-  }
-
   /** Shows only the buttons that would do something now. */
-  offer(which: Partial<Record<"finisher" | "interact" | "swap" | "focus", boolean>>) {
+  offer(which: Partial<Record<"finisher" | "focus", boolean>>) {
     for (const [act, on] of Object.entries(which)) {
       if (this.changed(`offer-${act}`, String(on))) this.find(`.zp-pad [data-act=${act}]`).classList.toggle("on", on);
     }

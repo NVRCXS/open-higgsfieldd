@@ -4,29 +4,13 @@ import { personMaterial } from "./cast";
 import type { BoneName, Cast, Model, Role } from "./cast";
 import { blend } from "./motion";
 import type { Motion, MotionBone, Sample } from "./motion";
-import { angleTo, box, cyl, damp, merge, part, radialTexture, solidMaterial } from "./parts";
+import { angleTo, damp, radialTexture } from "./parts";
 
 /** Bones the clips speak of. The rest follow from these. */
 type Posed = "hips" | "spine" | "head" | "armL" | "foreL" | "armR" | "foreR" | "thighL" | "shinL" | "thighR" | "shinR";
 const POSED: Posed[] = ["hips", "spine", "head", "armL", "foreL", "armR", "foreR", "thighL", "shinL", "thighR", "shinR"];
 /** Bodies with a coat to swing. */
 const COATED: Role[] = ["hero", "boss"];
-
-/** A gun in the hand's own space: the barrel runs down -Y and its top faces +Z. */
-function gunGeometry(long: boolean) {
-  const barrel = long ? 0.34 : 0.17;
-  const y = -0.345 - barrel / 2;
-  const g = merge([
-    part(box(long ? 0.034 : 0.024, barrel, 0.032), 0x2b3034, { pos: [0, y, 0.052], rough: 0.24 }),
-    part(box(0.022, barrel * 0.85, 0.022), 0x101315, { pos: [0, y + 0.01, 0.027], rough: 0.4 }),
-    part(cyl(long ? 0.012 : 0.007, long ? 0.012 : 0.007, 0.02, 10), 0x050607, { pos: [0, y - barrel / 2, 0.054], rough: 0.2 }),
-    part(box(0.022, 0.036, 0.09), 0x101315, { pos: [0, -0.345, -0.004], rough: 0.5 }),
-    part(box(0.026, 0.05, 0.004), 0xffe6c4, { pos: [0, y, 0.069], glow: 1.2 }),
-  ]);
-  return g.translate(0, 0.262, 0.004);
-}
-
-let guns: { short: THREE.BufferGeometry; long: THREE.BufferGeometry; material: THREE.Material } | undefined;
 
 /* ---------- poses and clips ---------- */
 
@@ -51,10 +35,6 @@ const GUARD: Pose = {
   spine: [0.1, -0.32, 0], head: [-0.02, 0.3, 0],
   armL: [-1.05, 0, 0.12], foreL: [-1.55, 0, -0.25], armR: [-0.65, 0, -0.22], foreR: [-1.95, 0, 0.3],
   thighL: [-0.38, 0, 0.1], shinL: [0.42, 0, 0], thighR: [0.2, 0, -0.14], shinR: [0.42, 0, 0], y: -0.06,
-};
-const AIM: Pose = {
-  spine: [0.02, -0.5, 0], head: [0, 0.48, 0], armR: [-1.52, 0.42, 0], foreR: [-0.06, 0, 0], armL: [-0.1, 0, 0.2], foreL: [-0.5, 0, 0],
-  thighL: [-0.25, 0, 0.1], shinL: [0.2, 0, 0], thighR: [0.2, 0, -0.12], shinR: [0.15, 0, 0], y: -0.03,
 };
 const WIND: Pose = {
   spine: [0, -0.85, 0], head: [0, 0.75, 0], armR: [-0.55, 0, -0.75], foreR: [-2.15, 0, 0], armL: [-1.1, 0, 0.1], foreL: [-1.5, 0, 0],
@@ -91,7 +71,6 @@ export const CLIPS = {
   block: { standing: true, length: 9, rate: 34, keys: [[0, { ...GUARD, spine: [0.22, -0.15, 0], head: [0.15, 0.1, 0], armL: [-1.35, -0.45, 0.1], foreL: [-1.95, 0, -0.35], armR: [-1.2, 0.45, -0.1], foreR: [-2.05, 0, 0.35], y: -0.14 }]] },
   blockHit: { standing: true, length: 0.24, rate: 40, keys: [[0, { ...GUARD, spine: [-0.12, -0.2, 0], armL: [-1.15, -0.45, 0.2], foreL: [-2.2, 0, -0.35], armR: [-1, 0.45, -0.2], foreR: [-2.25, 0, 0.35], y: -0.16 }]] },
   jump: { ...take("leap", 9), hold: true },
-  pointBlank: { standing: true, length: 0.66, rate: 36, keys: [[0, { ...GUARD, spine: [0.1, 0.5, 0], armL: [-1.4, 0.3, 0.3], foreL: [-1.7, 0, 0], armR: [-0.7, 0, -0.3], foreR: [-1.9, 0, 0] }], [0.1, { ...GUARD, spine: [0.14, 0.45, 0], armR: [-1.5, -0.1, 0], foreR: [-0.04, 0, 0], armL: [-1.1, 0.5, 0], foreL: [-1.7, 0, 0], thighL: [-0.8, 0, 0.1], shinL: [0.7, 0, 0], thighR: [0.55, 0, -0.1], y: -0.13 }], [0.2, { ...GUARD, spine: [-0.1, 0.1, 0], armR: [-1.95, 0, -0.1], foreR: [-0.5, 0, 0] }], [0.27, { ...GUARD, spine: [0.16, 0.5, 0], armR: [-1.55, -0.1, 0], foreR: [-0.02, 0, 0], armL: [-0.3, 0, 0.6], foreL: [-1.2, 0, 0], y: -0.16 }], [0.5, GUARD]] },
   backdraft: take("backdraft", 1, [0.14, 0.36, 0.6]),
   dazed: { length: 9, rate: 9, keys: [[0, { spine: [0.42, 0.15, 0.1], head: [0.45, 0.2, 0.15], armL: [-0.25, 0, 0.12], foreL: [-0.3, 0, 0], armR: [-0.1, 0, -0.1], foreR: [-0.35, 0, 0], thighL: [-0.45, 0, 0.12], shinL: [0.75, 0, 0], thighR: [0.1, 0, -0.14], shinR: [0.55, 0, 0], y: -0.12 }]] },
   kneel: { length: 99, rate: 9, keys: [[0, { spine: [0.45, 0, 0], head: [-0.25, 0, 0], armL: [-0.55, 0, 0.2], foreL: [-0.6, 0, 0], armR: [0.1, 0, -0.35], foreR: [-0.3, 0, 0], thighL: [-1.55, 0, 0.12], shinL: [1.6, 0, 0], thighR: [0.05, 0, -0.1], shinR: [1.65, 0, 0], y: -0.45 }]] },
@@ -100,14 +79,40 @@ export const CLIPS = {
   tuck: { length: 0.5, rate: 26, keys: [[0, { spine: [0.75, 0, 0], head: [0.4, 0, 0], armL: [-1.1, 0, 0.25], foreL: [-1.4, 0, 0], armR: [-1.1, 0, -0.25], foreR: [-1.4, 0, 0], thighL: [-1.9, 0, 0.1], shinL: [2, 0, 0], thighR: [-1.75, 0, -0.1], shinR: [2, 0, 0] }], [0.34, { spine: [0.15, 0, 0], armL: [-0.5, 0, 1], foreL: [-0.4, 0, 0], armR: [-0.4, 0, -1], foreR: [-0.4, 0, 0], thighL: [-0.8, 0, 0.1], shinL: [0.9, 0, 0], thighR: [-0.2, 0, -0.1], shinR: [0.7, 0, 0] }]] },
   /* One hand down on the obstacle, legs swung through together. */
   vault: { length: 0.9, rate: 26, keys: [[0, { hips: [0, 0, -0.25], spine: [0.55, 0.25, 0.2], head: [-0.4, -0.1, 0], armL: [-0.75, 0, 0.45], foreL: [-0.05, 0, 0], armR: [-0.3, 0, -1.1], foreR: [-0.5, 0, 0], thighL: [-1.45, 0, -0.35], shinL: [1.3, 0, 0], thighR: [-1.6, 0, -0.55], shinR: [0.9, 0, 0] }]] },
-  aim: { standing: true, length: 9, rate: 12, keys: [[0, AIM]] },
-  shoot: { standing: true, length: 0.35, rate: 40, keys: [[0, { ...AIM, armR: [-1.85, 0.42, 0], foreR: [-0.35, 0, 0], spine: [-0.08, -0.55, 0] }], [0.1, AIM]] },
   staggerA: { standing: true, length: 0.42, rate: 28, keys: [[0, { spine: [-0.45, 0.6, 0.1], head: [-0.3, 0.6, 0], armL: [-0.4, 0, 0.8], foreL: [-0.7, 0, 0], armR: [0.3, 0, -0.6], foreR: [-0.8, 0, 0], thighL: [-0.35, 0, 0.1], shinL: [0.6, 0, 0], thighR: [0.5, 0, -0.1], shinR: [0.3, 0, 0], y: -0.06 }], [0.26, GUARD]] },
   staggerB: { standing: true, length: 0.42, rate: 28, keys: [[0, { spine: [0.6, -0.5, -0.1], head: [0.4, -0.5, 0], armL: [-0.5, 0, 0.3], foreL: [-1.6, 0, 0], armR: [-0.5, 0, -0.3], foreR: [-1.6, 0, 0], thighL: [-0.55, 0, 0.1], shinL: [0.9, 0, 0], thighR: [0.2, 0, -0.1], shinR: [0.6, 0, 0], y: -0.12 }], [0.26, GUARD]] },
   /* Going down. `fall` picks one and times its landing. */
   tumble: { ...take("flingB", 99, [0.6]), hold: true },
   trip: { ...take("trip", 99, [0.45]), hold: true },
   airborne: { ...take("fling", 99, [0.6]), hold: true },
+  /* boxing */
+  straight: take("straight", 0.46, [0.15]),
+  overhand: take("overhand", 0.52, [0.17]),
+  hookL: take("hookL", 0.52, [0.16]),
+  hookR: take("hookR", 0.52, [0.16]),
+  uppercut: take("uppercut", 0.56, [0.2]),
+  gutUpper: take("gutUpper", 0.56, [0.2]),
+  liver: take("liver", 0.6, [0.16]),
+  bodyShots: take("bodyShots", 0.74, [0.14, 0.27, 0.4]),
+  threes: take("threes", 0.94, [0.14, 0.32, 0.54]),
+  chain: take("chain", 0.86, [0.1, 0.25, 0.4, 0.56]),
+  flurry: take("flurry", 1.1, [0.12, 0.28, 0.44, 0.7]),
+  /* karate */
+  reverse: take("reverse", 0.56, [0.17]),
+  frontKick: take("frontKick", 0.68, [0.26]),
+  highKick: take("highKick", 0.76, [0.26]),
+  smash: take("smash", 0.8, [0.32]),
+  kneeStrike: take("kneeStrike", 0.56, [0.26]),
+  stomp: take("stomp", 0.56, [0.34]),
+  heave: { ...take("heave", 9), hold: true },
+  /* street */
+  lowKick: take("lowKick", 0.52, [0.2]),
+  crescent: take("crescent", 0.76, [0.28]),
+  tornado: take("tornado", 0.96, [0.38]),
+  kickflip: take("kickflip", 1.24, [0.18, 0.5]),
+  butterfly: take("butterfly", 0.98, [0.32, 0.5]),
+  wheel: take("wheel", 0.86, [0.44]),
+  sideFlip: take("sideFlip", 0.62),
   getup: take("getup", 1.15),
   drop: { ...take("leap", 9), hold: true },
   land: take("land", 0.62),
@@ -116,7 +121,7 @@ export const CLIPS = {
 export type ClipName = keyof typeof CLIPS;
 
 /** Takes where the body, not the feet, carries the weight. */
-const TUMBLES = ["roll", "getup", "backflip", "knee", "fling", "flingB", "trip"];
+const TUMBLES = ["roll", "getup", "backflip", "knee", "fling", "flingB", "trip", "wheel", "sideFlip"];
 /** Travelling loops, with the pace in m/s each was performed at. */
 const GAITS: [string, number][] = [["walk", 1.5], ["jog", 3.3], ["run", 4.6]];
 const UPPER: MotionBone[] = ["clavL", "armL", "foreL", "clavR", "armR", "foreR"];
@@ -160,8 +165,6 @@ export class Fighter {
   /** Eased joint angles, before they are shared out along the skeleton. */
   private readonly goal = Object.fromEntries(POSED.map((n) => [n, new THREE.Vector3()])) as Record<Posed, THREE.Vector3>;
   private readonly mesh: THREE.SkinnedMesh;
-  private readonly gunR: THREE.Mesh;
-  private readonly gunL: THREE.Mesh;
 
   x = 0;
   y = 0;
@@ -175,10 +178,6 @@ export class Fighter {
   /** Somersault and cartwheel angles, which turn about the hips in place. */
   flip = 0;
   roll = 0;
-  /** Which arms are levelled; laid over whatever the legs are doing. */
-  aim: "none" | "one" | "two" | "reload" = "none";
-  aimPitch = 0;
-  recoil = 0;
   /** World bearing the eyes keep to, or null for straight ahead. */
   gaze: number | null = null;
   private bank = 0;
@@ -225,14 +224,6 @@ export class Fighter {
     mesh.position.y = -0.95;
     this.pivot.position.y = 0.95;
     this.pivot.add(mesh);
-    guns ??= { short: gunGeometry(false), long: gunGeometry(true), material: solidMaterial() };
-    this.gunR = new THREE.Mesh(guns.short, guns.material);
-    this.gunL = new THREE.Mesh(guns.short, guns.material);
-    bones.handR.add(this.gunR);
-    bones.handL.add(this.gunL);
-    this.gunR.position.x = 0.022;
-    this.gunL.position.x = -0.022;
-    this.arm("none");
     contactShadow ??= radialTexture([[0, "rgba(0,0,0,.75)"], [0.55, "rgba(0,0,0,.4)"], [1, "rgba(0,0,0,0)"]]);
     this.shadow = new THREE.Mesh(
       new THREE.PlaneGeometry(1.3, 1.3).rotateX(-Math.PI / 2),
@@ -246,20 +237,6 @@ export class Fighter {
   /** Swaps model detail live; skeleton and animation are untouched. */
   setLevel(level: number) {
     this.mesh.geometry = this.model.geometry(level);
-  }
-
-  /** Puts guns in hands, or back in their holsters. */
-  arm(held: "none" | "pistol" | "long" | "pair") {
-    this.gunR.visible = held !== "none";
-    this.gunL.visible = held === "pair";
-    this.gunR.geometry = held === "long" ? guns!.long : guns!.short;
-  }
-
-  muzzle(left: boolean, out: THREE.Vector3) {
-    const gun = left ? this.gunL : this.gunR;
-    /* This step's pose, not the last one drawn. */
-    gun.updateWorldMatrix(true, false);
-    return out.set(0, gun.geometry === guns!.long ? -0.44 : -0.27, 0.058).applyMatrix4(gun.matrixWorld);
   }
 
   playing(name: ClipName) {
@@ -327,7 +304,7 @@ export class Fighter {
     const pushing = dt > 0 ? (forward - this.lastForward) / dt : 0;
     this.lastYaw = this.yaw;
     this.lastForward = forward;
-    const loose = !this.clip && this.aim === "none";
+    const loose = !this.clip;
     this.bank += ((loose ? Math.max(-0.3, Math.min(0.3, turning * forward * 0.009)) : 0) - this.bank) * damp(8, dt);
     this.surge += ((loose ? Math.max(-0.2, Math.min(0.24, pushing * 0.011)) : 0) - this.surge) * damp(7, dt);
     const seen = this.gaze === null ? 0 : Math.max(-1.1, Math.min(1.1, angleTo(this.yaw, this.gaze)));
@@ -337,7 +314,7 @@ export class Fighter {
     const { clip, now } = this;
     /* Captured motion runs the show unless a clip is made of keys. */
     const captured = !clip || !!clip.take || !!clip.standing;
-    const overlay = this.aim !== "none" || !!clip?.standing;
+    const overlay = !!clip?.standing;
     let pose: Pose = {};
     let rate = clip?.rate ?? 20;
     if (clip) for (const [t, p] of clip.keys) if (this.clipTime >= t) pose = p;
@@ -357,16 +334,6 @@ export class Fighter {
       this.fade = 0;
       this.fadeFor = clip?.take === "getup" ? 0.3 : clip?.take ? 0.1 : captured && !overlay ? 0.24 : 0.12;
       this.source = source;
-    }
-
-    this.recoil = Math.max(0, this.recoil - dt * 3.2);
-    if (this.aim !== "none") {
-      const up = -1.53 - this.aimPitch - this.recoil * 0.9;
-      const kick: V3 = [-this.recoil * 0.7 - 0.04, 0, 0];
-      if (this.aim === "one") pose = { ...pose, spine: [0.04, -0.45, 0], head: [0, 0.43, 0], armR: [up, 0.4, 0], foreR: kick, armL: [-1.3, -0.35, 0], foreL: [-0.75, 0, -0.2] };
-      else if (this.aim === "two") pose = { ...pose, spine: [0.05, 0, 0], head: [0, 0, 0], armR: [up, 0.04, 0], foreR: kick, armL: [up, -0.04, 0], foreL: kick };
-      else pose = { ...pose, spine: [0.16, 0, 0], head: [0.3, 0, 0], armR: [-0.85, 0.3, 0], foreR: [-1.15, 0, 0.2], armL: [-0.75 + Math.sin(this.time * 14) * 0.2, -0.45, 0], foreL: [-1.35, 0, -0.3] };
-      rate = Math.max(rate, 26);
     }
 
     /* A key pose fading in from a capture starts whole, not from stale angles. */
@@ -505,10 +472,10 @@ export class Fighter {
     this.lift = bones.hips.position.y - this.hipsAt;
   }
 
-  /** Hands: open, closed, or round a grip. Captures leave them out. */
+  /** Hands: open or closed. Captures leave them out. */
   private fingers(k: number, captured: boolean) {
     const { goal, bones } = this;
-    const fist = this.aim !== "none" || this.gunR.visible ? 0.82 : this.stance > 0.5 ? 1 : 0.28;
+    const fist = this.stance > 0.5 ? 1 : 0.28;
     this.grip += (fist - this.grip) * k;
     for (const s of ["L", "R"] as const) {
       const out = s === "L" ? 1 : -1;
@@ -518,7 +485,7 @@ export class Fighter {
         const raised = Math.max(0, -arm.x - 0.7) * 0.13 + Math.max(0, arm.z * out) * 0.16;
         bones[`clav${s}`].rotation.set(0, out * -Math.max(0, -arm.x - 0.5) * 0.12, out * Math.min(0.42, raised));
       }
-      bones[`hand${s}`].rotation.set(this.aim === "none" ? 0.06 : 0, 0, 0);
+      bones[`hand${s}`].rotation.set(0.06, 0, 0);
       bones[`fing${s}`].rotation.set(0, 0, out * -(0.12 + this.grip * 1.2));
       bones[`tip${s}`].rotation.set(0, 0, out * -(0.2 + this.grip * 1.55));
       bones[`thumb${s}`].rotation.set(this.grip * 0.55, 0, out * -this.grip * 0.5);

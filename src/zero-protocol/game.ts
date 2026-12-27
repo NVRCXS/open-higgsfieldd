@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 
-import { circleBox, firstHit, GLASS_BREAK_SPEED, ROOF_HALF, segmentBox, STATICS } from "./arena";
+import { circleBox, firstHit, GLASS_BREAK_SPEED, ROOF_HALF, STATICS } from "./arena";
 import type { Box, Contact } from "./arena";
 import { Sound } from "./audio";
 import { loadCast } from "./cast";
@@ -10,16 +10,15 @@ import { City, createWeather } from "./city";
 import { Effects, Ribbon } from "./effects";
 import { CLIPS, Fighter } from "./fighter";
 import type { ClipName } from "./fighter";
-import { ATTACKS, FINISHERS, PHASE_LINES, repertoire, STATS } from "./foes";
+import { ATTACKS, FINISHERS, PHASE_LINES, repertoire, STATS, THROWS } from "./foes";
 import type { Attack, AttackName, Beat, FinisherScript } from "./foes";
-import { Arsenal } from "./guns";
 import { Hud } from "./hud";
 import { Input } from "./input";
 import type { Action } from "./input";
 import { Floodlight } from "./lamps";
 import { MOVES, nextMove } from "./moves";
 import type { Context, Move, MoveName } from "./moves";
-import { angleTo, box, clamp01, cyl, damp, glowLevel, glowSprite, merge, part, radialTexture, smooth, solidMaterial } from "./parts";
+import { angleTo, clamp01, damp, glowLevel, glowSprite, radialTexture, smooth } from "./parts";
 import { Rooftop } from "./rooftop";
 import type { Prop } from "./rooftop";
 import { BOSS_NAME, bossPhase, can, chooseFinisher, difficulty, GUARDS, LADDER, ROUNDS, together } from "./rounds";
@@ -65,7 +64,6 @@ interface Enemy {
   phase: number;
   mark: THREE.Sprite;
   bar: THREE.Sprite;
-  laser: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
 }
 
 /** Escapes. Which one plays depends on the push relative to your opponent. */
@@ -77,11 +75,13 @@ interface Dodge {
   flip: number;
   mirrored?: boolean;
 }
-const DODGES: Record<"back" | "left" | "right" | "forward" | "wall" | "air" | "slide" | "land", Dodge> = {
+const DODGES: Record<"back" | "left" | "right" | "flipLeft" | "flipRight" | "forward" | "wall" | "air" | "slide" | "land", Dodge> = {
   back: { clip: "backflip", length: 0.72, speed: 6.5, hop: 0, flip: 0 },
   left: { clip: "aerial", length: 0.44, speed: 7.5, hop: 0, flip: 0 },
   right: { clip: "aerial", length: 0.44, speed: 7.5, hop: 0, flip: 0, mirrored: true },
   forward: { clip: "roll", length: 0.6, speed: 8.5, hop: 0, flip: 0 },
+  flipLeft: { clip: "sideFlip", length: 0.6, speed: 6.4, hop: 0, flip: 0 },
+  flipRight: { clip: "sideFlip", length: 0.6, speed: 6.4, hop: 0, flip: 0, mirrored: true },
   wall: { clip: "backflip", length: 0.8, speed: 9.5, hop: 1.9, flip: 0 },
   air: { clip: "tuck", length: 0.44, speed: 12, hop: 0.3, flip: 1 },
   /** Out of a sprint: feet first, under the swing, through their legs. */
@@ -93,12 +93,10 @@ const DODGES: Record<"back" | "left" | "right" | "forward" | "wall" | "air" | "s
 const LIMBS = ["foreL", "foreR", "shinL", "shinR"] as const;
 
 /** Enough bodies for the busiest round. */
-const POOL: EnemyRole[] = [...Array<EnemyRole>(8).fill("warden"), ...Array<EnemyRole>(5).fill("elite"), ...Array<EnemyRole>(3).fill("gunner"), "boss"];
+const POOL: EnemyRole[] = [...Array<EnemyRole>(8).fill("warden"), ...Array<EnemyRole>(5).fill("elite"), ...Array<EnemyRole>(4).fill("striker"), "boss"];
 
 const COMBO_WINDOW = 3.2;
-const BULLETS = 44;
 const PLAYER_START = { x: 0, z: 13, yaw: Math.PI };
-const SUPPLY: [number, number][] = [[-6.6, 23.2], [22.4, -11.5]];
 
 /** What a slide does to a pair of legs. */
 const TRIP: Move = { clip: "slide", hits: [0], cancel: 0, damage: 9, knock: 5, lift: 3, reach: 1, heavy: true };
@@ -108,17 +106,7 @@ const HIT = 0xffe2b0;
 const SPARK = 0xffa648;
 const PULSE = 0xffe9cf;
 
-interface Bullet {
-  mesh: THREE.Mesh;
-  v: THREE.Vector3;
-  life: number;
-  mine: boolean;
-  damage: number;
-  knock: number;
-  near: boolean;
-}
-
-/** A finisher in progress. */
+/** A finisher or a throw in progress. */
 interface Execution {
   script: FinisherScript;
   kind: FinisherKind;
@@ -127,9 +115,11 @@ interface Execution {
   beat: number;
   gap: number;
   yaw: number;
-  /** Everyone a walking-fire finisher will reach, nearest first. */
+  /** Where it began, and for a swing how far round it goes. */
+  from: number;
+  turn: number;
+  /** Everyone a running finisher has still to reach, nearest first. */
   queue: Enemy[];
-  done: boolean;
 }
 
 export class Game {
@@ -155,9 +145,6 @@ export class Game {
   private readonly mobile = matchMedia("(pointer: coarse)").matches;
   private readonly player: Fighter;
   private readonly enemies: Enemy[] = [];
-  private readonly bullets: Bullet[] = [];
-  private readonly flare: THREE.Sprite;
-  private readonly supplies: { x: number; z: number; light: THREE.Mesh }[] = [];
   private readonly calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   private state: "menu" | "play" | "paused" | "won" | "lost" = "menu";
@@ -240,20 +227,13 @@ export class Game {
   private hurt = 0;
   private exec: Execution | null = null;
   private lastFinisher: FinisherKind | null = null;
-  private martial = 0;
+  /** What came last, so that nothing comes twice running. */
+  private lastClip = "";
+  private lastScript = "";
+  private throws = 0;
   /** After a finisher, weakened enemies nearby stay open for another. */
   private chainFinish = 0;
   private offer: { kind: FinisherKind; foe: Enemy } | null = null;
-
-  /* guns */
-  private arsenal = new Arsenal();
-  private drawn = 0;
-  private sinceShot = 9;
-  private shotSide = false;
-  private shotCount = 0;
-  private wantShot = 0;
-  /** How you have been fighting, so the boss can answer it. */
-  private style = { gun: 0, fist: 0 };
 
   /* time and camera */
   private timeScale = 1;
@@ -273,7 +253,6 @@ export class Game {
   private camTurn = 0;
   private shake = 0;
   private boom = 5;
-  private aiming = 0;
   /** How far the view has dropped to follow a slam. */
   private dive = 0;
   private readonly focusPoint = new THREE.Vector3(0, 1.4, 13);
@@ -330,49 +309,18 @@ export class Game {
     this.lamps = [new Floodlight(this.scene, -26, -26, 9.7, 0xdff2ff, 0), new Floodlight(this.scene, 26, 26, 9.7, 0xffe3bd, 40)];
 
     const dot = radialTexture([[0, "#fff"], [0.3, "rgba(255,255,255,.7)"], [1, "transparent"]]);
-    this.flare = glowSprite(dot, 0xffc37a, 0.9);
-    this.flare.visible = false;
-    this.scene.add(this.flare);
-    const laserGeometry = new THREE.BoxGeometry(0.018, 0.018, 1).translate(0, 0, 0.5);
     for (const role of POOL) {
       const body = new Fighter(role, STATS[role].scale, cast, 1);
-      if (role === "gunner") body.arm("pistol");
       const mark = glowSprite(dot, 0xff3a20, 0.55);
       mark.material.depthTest = false;
       const bar = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xe9e3d8, depthTest: false, transparent: true, opacity: 0.9, fog: false }));
-      const laser = new THREE.Mesh(
-        laserGeometry,
-        new THREE.MeshBasicMaterial({ color: 0xff3020, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
-      );
-      mark.visible = laser.visible = bar.visible = false;
-      this.scene.add(body.root, mark, bar, laser);
+      mark.visible = bar.visible = false;
+      this.scene.add(body.root, mark, bar);
       this.enemies.push({
         body, role, state: "gone", t: 0, hp: 0, maxHp: 1, vx: 0, vy: 0, vz: 0, cooldown: 0, orbit: 1, float: 0, bounced: false, lastX: 0, lastZ: 0,
-        poise: 0, open: 0, streak: 0, alert: 0, attack: ATTACKS.jab, thrown: 0, counted: false, phase: 1, mark, bar, laser,
+        poise: 0, open: 0, streak: 0, alert: 0, attack: ATTACKS.jab, thrown: 0, counted: false, phase: 1, mark, bar,
       });
     }
-    const tracer = (color: number) => new THREE.MeshBasicMaterial({ color, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false });
-    const [theirs, mine] = [tracer(0xff6a3c), tracer(0xfff0d8)];
-    /* The tail trails behind the round, so slow motion shows a streak. */
-    const streak = merge([part(box(0.045, 0.045, 0.35), 0xffffff), part(box(0.02, 0.02, 2.2), 0xffffff, { pos: [0, 0, -1.2] })]);
-    for (let i = 0; i < BULLETS; i++) {
-      const mesh = new THREE.Mesh(streak, i % 3 ? mine : theirs);
-      mesh.visible = false;
-      this.scene.add(mesh);
-      this.bullets.push({ mesh, v: new THREE.Vector3(), life: 0, mine: i % 3 > 0, damage: 0, knock: 0, near: false });
-    }
-    const crate = solidMaterial();
-    const locker = merge([part(box(1.1, 0.75, 0.6), 0x26282a, { pos: [0, 0.4, 0], rough: 0.4 }), part(box(1.16, 0.08, 0.66), 0x0f1516, { pos: [0, 0.78, 0] })]);
-    const lit = merge([part(box(0.8, 0.07, 0.62), PULSE, { pos: [0, 0.55, 0], glow: 2.4 }), part(cyl(0.14, 0.14, 0.02, 14), PULSE, { pos: [0, 0.83, 0], glow: 2.4 })]);
-    for (const [x, z] of SUPPLY) {
-      const body = new THREE.Mesh(locker, crate);
-      const light = new THREE.Mesh(lit, crate);
-      body.position.set(x, 0, z);
-      light.position.set(x, 0, z);
-      this.scene.add(body, light);
-      this.supplies.push({ x, z, light });
-    }
-
     const { signal } = this.abort;
     this.input = new Input(this.hud, this.settings, signal, () => this.togglePause(), () => this.state === "play");
     this.hud.onMenu((ui) => this.ui(ui), signal);
@@ -553,19 +501,17 @@ export class Game {
     Object.assign(this, {
       hp: 100, focus: 50, bulletTime: false, pvx: 0, pvz: 0, move: null, path: "", pvy: 0, run: 0, rush: 0, sinceDodge: 9, chainTimer: 0, buffered: null, dodge: 0, hurtLock: 0,
       combo: 0, comboTimer: 0, best: 0, hurt: 0, slowFor: 0, hitStop: 0, cine: 0, camTurn: 0, drama: 0, roundGap: 0, waiting: [], nextIn: 0, arrivals: 0, entrance: 0, camYaw: Math.PI, camPitch: 0.2, target: null, locked: null,
-      exec: null, lastFinisher: null, chainFinish: 0, counterFor: 0, blocking: false, drawn: 0, sinceShot: 9, wantShot: 0, falling: false, jumps: 0, airFlip: 0, skid: 0, vault: null, wall: null, wallSpent: null, round, arsenal: new Arsenal(), style: { gun: 0, fist: 0 },
+      exec: null, lastFinisher: null, chainFinish: 0, counterFor: 0, blocking: false, falling: false, jumps: 0, airFlip: 0, skid: 0, vault: null, wall: null, wallSpent: null, round,
     });
-    Object.assign(this.player, { x: PLAYER_START.x, y: 0, z: PLAYER_START.z, yaw: PLAYER_START.yaw, tip: 0, spin: 0, flip: 0, roll: 0, stance: 0, aim: "none" });
+    Object.assign(this.player, { x: PLAYER_START.x, y: 0, z: PLAYER_START.z, yaw: PLAYER_START.yaw, spin: 0, flip: 0, roll: 0, stance: 0 });
     this.player.play(null);
-    this.player.arm("none");
     this.roof.resetGlass();
-    for (const b of this.bullets) b.life = 0;
     for (const e of this.enemies) this.retire(e);
   }
 
   private retire(e: Enemy) {
     e.state = "gone";
-    e.body.root.visible = e.mark.visible = e.laser.visible = e.bar.visible = false;
+    e.body.root.visible = e.mark.visible = e.bar.visible = false;
     if (this.locked === e) this.locked = null;
   }
 
@@ -573,7 +519,7 @@ export class Game {
   private spawn(e: Enemy, x: number, z: number, y: number) {
     const s = STATS[e.role];
     const hp = s.hp * (e.role === "boss" ? 1 : this.hard.hp);
-    Object.assign(e.body, { x, y, z, tip: 0, spin: 0, flip: 0, roll: 0, stance: 1, flash: 0, aim: "none", yaw: Math.atan2(this.player.x - x, this.player.z - z) });
+    Object.assign(e.body, { x, y, z, spin: 0, flip: 0, roll: 0, stance: 1, flash: 0, yaw: Math.atan2(this.player.x - x, this.player.z - z) });
     Object.assign(e, {
       hp, maxHp: hp, t: 0, vx: 0, vy: 0, vz: 0, lastX: x, lastZ: z, float: 0, bounced: false, cooldown: 0.5 + Math.random() * this.hard.cooldown, orbit: Math.random() > 0.5 ? 1 : -1,
       poise: s.poise, open: 0, streak: 0, alert: 0, thrown: 0, counted: false, phase: 1, state: y > 0 ? "drop" : "move",
@@ -613,7 +559,6 @@ export class Game {
     this.progress.round = Math.max(this.progress.round, round);
     saveProgress(this.progress);
     this.roof.resetProps();
-    for (const s of this.supplies) s.light.visible = true;
     for (const e of this.enemies) if (e.state === "dead") this.retire(e);
     this.waiting = [...LADDER[round - 1].enemies];
     while (this.enemies.filter((e) => this.alive(e)).length < this.room() && this.reinforce());
@@ -726,7 +671,6 @@ export class Game {
       const own = e.role === "boss" && e.phase === 3 && this.bulletTime && this.hitStop <= 0 ? Math.max(dt, realDt * 0.55) : dt;
       this.stepEnemy(e, own);
     }
-    this.stepBullets(dt);
     this.stepProps(dt);
     this.stepWind(dt, realDt);
     if (this.state === "play") this.stepRound(dt, realDt);
@@ -753,13 +697,10 @@ export class Game {
     const { hud } = this;
     const left = this.enemies.filter((e) => this.alive(e)).length + this.waiting.length;
     hud.update(this.hp, this.focus, this.combo, clamp01(this.comboTimer / COMBO_WINDOW), `${left} left, round ${this.round} of ${ROUNDS}`, clamp01((1 - this.timeScale) * 1.3), this.hurt);
-    const { weapon, magazine, reserve, reloading } = this.arsenal;
-    hud.ammo(weapon.label, magazine, reserve, reloading > 0);
-    hud.finishing(!!this.exec);
+    hud.finishing(!!this.filming);
     this.offer = this.exec || this.entrance > 0 ? null : this.seekFinisher();
     hud.offer({
-      finisher: !!this.offer, interact: !!this.supplyNear(),
-      swap: this.arsenal.available(this.round).length > 1 && (this.sinceShot < 4 || this.drawn > 0),
+      finisher: !!this.offer,
       focus: this.bulletTime || this.focus > 60,
     });
 
@@ -826,7 +767,7 @@ export class Game {
       if (e.counted || e.hp > 0 || e.state === "gone") continue;
       /* A little back for every one you drop, to carry you through a crowd. */
       e.counted = true;
-      this.hp = Math.min(100, this.hp + 3);
+      this.hp = Math.min(100, this.hp + 4);
       this.focus = Math.min(100, this.focus + 3);
       if (e.role !== "boss") continue;
       /* With him gone, so is their nerve. */
@@ -847,10 +788,9 @@ export class Game {
     this.roundGap += dt;
     if (this.roundGap < 2.4) return;
     if (this.round >= ROUNDS) return this.finish(true);
-    /* Breath between rounds: health, ammunition and focus. */
+    /* Breath between rounds: health and focus. */
     this.hp = Math.min(100, this.hp + 45);
     this.focus = Math.min(100, this.focus + 30);
-    this.arsenal.refill(0.4);
     this.startRound(this.round + 1);
   }
 
@@ -865,14 +805,12 @@ export class Game {
     /* You move faster than the world while focused, but not at full speed. */
     const dt = this.bulletTime && this.hitStop <= 0 ? Math.max(gameDt, realDt * 0.62) : gameDt;
     if (this.state === "lost") {
-      p.aim = "none";
       return p.animate(dt, 0, 0, this.gust);
     }
     const playing = this.state === "play" && this.entrance <= 0;
     this.takeInput(playing, realDt);
     this.chainTimer -= dt;
     this.sinceDodge += dt;
-    this.sinceShot += dt;
     this.counterFor = Math.max(0, this.counterFor - realDt);
     this.chainFinish = Math.max(0, this.chainFinish - dt);
     this.hurtLock = Math.max(0, this.hurtLock - dt);
@@ -880,7 +818,6 @@ export class Game {
     if (this.comboTimer <= 0) this.combo = 0;
     if (this.combo === 0) this.spent = 0;
     if (this.locked && !this.alive(this.locked)) this.locked = this.nextTarget(1);
-    if (this.arsenal.step(dt)) this.sound?.play("ready");
 
     p.gaze = null;
     if (this.exec) {
@@ -901,7 +838,6 @@ export class Game {
     const watch = this.locked ?? this.pick(0, 0, 8);
     if (watch) p.gaze = Math.atan2(watch.body.x - p.x, watch.body.z - p.z);
 
-    this.stepGuns(dt, playing);
     const cancel = this.move ? this.move.cancel * (can("overdrive", this.round) && this.combo >= 15 ? 0.85 : 1) : 0;
     if (this.move) {
       this.moveTime += dt;
@@ -941,10 +877,10 @@ export class Game {
       const toLock = lock ? Math.atan2(lock.body.x - p.x, lock.body.z - p.z) : 0;
       /* Locked on you circle, eyes front, unless you are clearly leaving or closing a gap. */
       const circling = lock && wish > 0.1 && !this.input.held("sprint") && Math.abs(angleTo(toLock, Math.atan2(wx, wz))) < 2.2 && Math.hypot(lock.body.x - p.x, lock.body.z - p.z) < 7;
-      const sprinting = wish > 0.85 && this.hurtLock <= 0 && !guard && this.drawn <= 0 && !circling;
+      const sprinting = wish > 0.85 && this.hurtLock <= 0 && !guard && !circling;
       this.run = sprinting ? this.run + dt * (this.input.held("sprint") ? 3 : 1) : 0;
       const fast = smooth(0.5, 1.1, this.run);
-      const speed = this.hurtLock > 0 ? 0 : guard ? 2 : this.drawn > 0 ? 4.8 : circling ? 3.6 : 5.4 + fast * 2.8;
+      const speed = this.hurtLock > 0 ? 0 : guard ? 2 : circling ? 3.6 : 5.4 + fast * 2.8;
       const going = Math.hypot(this.pvx, this.pvz);
       const heading = Math.atan2(wx, wz);
       /* Reversing at speed plants a foot and skids before it drives off. */
@@ -961,8 +897,8 @@ export class Game {
       const drive = this.skid > 0 ? 0 : speed;
       this.pvx += (wx * drive - this.pvx) * k;
       this.pvz += (wz * drive - this.pvz) * k;
-      if (guard || this.drawn > 0) {
-        const near = guard ? (lock ?? this.pick(0, 0, 7)) : null;
+      if (guard) {
+        const near = lock ?? this.pick(0, 0, 7);
         if (near) p.yaw += angleTo(p.yaw, Math.atan2(near.body.x - p.x, near.body.z - p.z)) * damp(14, dt);
       } else if (circling) p.yaw += angleTo(p.yaw, toLock) * damp(12, dt);
       else if (wish > 0.1 && this.hurtLock <= 0) p.yaw += angleTo(p.yaw, heading) * damp(13 - fast * 5, dt);
@@ -1002,30 +938,18 @@ export class Game {
     for (let action = this.input.next(); action; action = this.input.next()) {
       if (!playing) continue;
       switch (action) {
-        case "attack": case "heavy": case "dodge": case "jump":
+        case "attack": case "heavy": case "dodge": case "jump": case "grab":
           this.buffered = action;
           this.bufferTime = 0.35;
           break;
         case "focus": this.toggleFocus(); break;
         case "finisher": this.startFinisher(); break;
-        case "shoot": this.wantShot = 0.3; break;
-        case "reload": this.reload(); break;
-        case "interact": this.resupply(); break;
         case "lock": this.cycleLock(); break;
         case "next": case "previous":
           if (this.locked) this.locked = this.nextTarget(action === "next" ? 1 : -1);
-          else if (this.arsenal.cycle(this.round)) this.sound?.play("ready");
           break;
-        case "swap": if (this.arsenal.cycle(this.round)) this.sound?.play("ready"); break;
-        case "weapon1": case "weapon2": case "weapon3": {
-          const name = (["sidearm", "breaker", "twin"] as const)[Number(action.slice(-1)) - 1];
-          if (this.arsenal.select(name, this.round)) this.sound?.play("ready");
-          else if (!this.arsenal.available(this.round).includes(name)) this.hud.line("Not unlocked yet", 1);
-          break;
-        }
       }
     }
-    this.wantShot -= realDt;
     this.bufferTime -= realDt;
     if (this.bufferTime <= 0) this.buffered = null;
     const { tap } = this.input;
@@ -1340,7 +1264,7 @@ export class Game {
       const off = angleTo(p.yaw, a);
       if (Math.abs(off) > 2.2) kind = DODGES.back;
       /* Positive yaw turns to the character's left. */
-      else if (Math.abs(off) > 0.8) kind = off > 0 ? DODGES.left : DODGES.right;
+      else if (Math.abs(off) > 0.8) kind = Math.random() < 0.4 ? (off > 0 ? DODGES.flipLeft : DODGES.flipRight) : off > 0 ? DODGES.left : DODGES.right;
     } else p.yaw = a;
     /* Into machinery: run up it and flip off over whoever is behind. */
     const wall = can("wallFlip", this.round) && STATICS.find((b) => b.h > 1.4 && circleBox(p.x + Math.sin(a) * 0.9, p.z + Math.cos(a) * 0.9, 0.45, b));
@@ -1373,24 +1297,31 @@ export class Game {
     this.buffered = null;
     if (action === "dodge") return this.evade(wx, wz, wish);
     if (action === "jump") return this.jump();
+    if (action === "grab") return this.grab(wx, wz, wish);
+    if (this.chainTimer <= 0) this.path = "";
     const aloft = can("airCombo", this.round) ? this.aloft() : null;
-    const near = this.pick(wx, wz, 3.4);
+    const near = this.pick(0, 0, 3);
+    const fallen = near && Math.hypot(near.body.x - p.x, near.body.z - p.z) < 2.2 ? null : this.fallen();
+    const away = near && !this.path && wish > 0.5 && Math.abs(angleTo(Math.atan2(near.body.x - p.x, near.body.z - p.z), Math.atan2(wx, wz))) > 2.2;
     const context: Context =
       this.counterFor > 0 ? "counter"
         : this.sinceDodge < 0.3 && p.y < 0.4 ? "dodge"
           : aloft && this.chainTimer > 0 ? "air"
             : p.y > 0.35 ? "jump"
-              : this.sinceShot < 0.8 && near && this.arsenal.magazine >= 2 && !this.arsenal.reloading ? "gun"
-                : this.run > 0.7 ? "sprint" : "ground";
-    if (this.chainTimer <= 0) this.path = "";
+              : fallen ? "floor"
+                : this.run > 0.7 ? "sprint"
+                  : away ? "away" : "ground";
     const step = nextMove(this.path, action === "attack" ? "L" : "H", context, this.round);
-    const move: Move = MOVES[step.name];
+    const found: Move = MOVES[step.name];
+    /* Deal a different capture from last time. */
+    const deck = [found.clip, ...(found.also ?? [])];
+    const fresh = deck.filter((c) => c.replace("-", "") !== this.lastClip);
+    const dealt = (fresh.length ? fresh : deck)[Math.floor(Math.random() * (fresh.length || deck.length))];
+    const clip = (this.lastClip = dealt.replace("-", "")) as ClipName;
+    const move: Move = { ...found, clip };
     this.path = step.path;
     this.recent = [...this.recent.slice(-5), step.name];
     this.counterFor = 0;
-    this.drawn = 0;
-    p.aim = "none";
-    p.arm(move.shots ? this.holding() : "none");
     this.move = move;
     this.moveTime = 0;
     this.moveBase = Math.max(0, p.y);
@@ -1400,7 +1331,7 @@ export class Game {
     this.falling = false;
     p.spin = p.flip = p.roll = 0;
     if (p.y < 0) p.y = 0;
-    this.target = context === "air" ? aloft : this.pick(wx, wz, move.range ?? 7);
+    this.target = context === "air" ? aloft : move.floor ? fallen : context === "away" ? near : this.pick(wx, wz, move.range ?? 7);
     if (this.target) {
       p.yaw = Math.atan2(this.target.body.x - p.x, this.target.body.z - p.z);
       this.provoke(this.target, move, step.name);
@@ -1410,7 +1341,7 @@ export class Game {
       this.fx.wind(tmp.set(p.x, p.y + 1, p.z), Math.sin(p.yaw), Math.cos(p.yaw), 7, 6);
     }
     this.run = 0;
-    p.play(move.clip as ClipName, move.hits);
+    p.play(clip, move.hits, dealt !== clip);
     this.sound?.play(move.range || move.flip ? "dodge" : "swing");
   }
 
@@ -1459,11 +1390,6 @@ export class Game {
     const fx = Math.sin(p.yaw);
     const fz = Math.cos(p.yaw);
     const wide = !!move.wide;
-    if (move.shots) {
-      this.arsenal.spend(move.shots);
-      this.muzzleFlash(false);
-      this.sinceShot = 0;
-    }
     /* Early blows of a flurry hold people in place for the last one. */
     const blow: Move = last || move.lift < 0 ? move : { ...move, heavy: false, lift: 0, knock: 1.2 };
     const inArc = (x: number, z: number, extra = 0) => {
@@ -1474,13 +1400,17 @@ export class Game {
     };
     let landed = 0;
     for (const e of this.enemies) {
+      if (move.floor && e.state === "down" && inArc(e.body.x, e.body.z, 0.4)) {
+        landed++;
+        this.stampOn(e, move);
+        continue;
+      }
       if (move.air ? e.state !== "knocked" && !(move.lift < 0 && this.hittable(e)) : !this.hittable(e)) continue;
       if (!inArc(e.body.x, e.body.z)) continue;
       /* Light blows are single-target; heavies cleave. */
       if (!move.heavy && !wide && this.target && e !== this.target) continue;
       if (this.hitEnemy(e, blow)) landed++;
     }
-    if (landed) this.style.fist++;
     if (landed && last && move.name) this.hud.move(move.name);
     if (move.heavy) this.fx.wind(tmp.set(p.x, p.y + 1.1, p.z), fx, fz, wide ? 6 : 3, wide ? 2.4 : 3.2);
     for (const prop of this.roof.props) {
@@ -1488,6 +1418,7 @@ export class Game {
       const d = Math.hypot(prop.x - p.x, prop.z - p.z) || 1;
       const k = (move.heavy ? 8 : 4) / prop.mass;
       this.shove(prop, wide ? ((prop.x - p.x) / d) * k : fx * k, wide ? ((prop.z - p.z) / d) * k : fz * k);
+      if (move.heavy && prop.kind === "barrel") this.fuses.push({ prop, t: 0.45 });
       this.impact(tmp.set(prop.x, prop.y + 0.3, prop.z), SPARK, 8);
       this.sound?.play("clang");
     }
@@ -1515,11 +1446,11 @@ export class Game {
     if ((this.dodge > 0.1 || (this.run > 0.8 && fast > 7)) && Math.random() < dt * 26) {
       this.fx.wind(tmp.set(p.x, p.y + 1, p.z), this.pvx / fast, this.pvz / fast, 1, 2.4);
     }
-    const kicks: ClipName[] = ["kick", "knee", "sweep", "axe", "hurricane", "slide", "airThree", "flyingKick", "flyingKnee", "slam"];
+    const kicks: ClipName[] = ["kick", "knee", "sweep", "axe", "hurricane", "slide", "airThree", "flyingKick", "flyingKnee", "slam", "launcher", "backfist", "lowKick", "frontKick", "highKick", "crescent", "tornado", "kickflip", "butterfly", "wheel", "kneeStrike"];
     const kicking = kicks.some((c) => p.playing(c));
     const all = this.dodge > 0 || !!this.move?.flip;
     LIMBS.forEach((name, i) => {
-      const strength = all ? 0.75 : (this.move || this.exec) && i > 1 === kicking && p.aim === "none" ? 0.9 : 0;
+      const strength = all ? 0.75 : (this.move || this.exec) && i > 1 === kicking ? 0.9 : 0;
       if (strength || this.ribbons[i].mesh.visible) p.limb(name, tmp, tmp2);
       this.ribbons[i].update(tmp, tmp2, strength, dt);
     });
@@ -1533,19 +1464,17 @@ export class Game {
   }
 
   /** The enemy's chance to answer a blow you have just begun. */
-  private provoke(e: Enemy, move: Move, name: MoveName | "gun") {
+  private provoke(e: Enemy, move: Move, name: MoveName) {
     if (e.alert > 0 || (e.state !== "move" && !(e.role === "boss" && e.state === "recover"))) return;
     const s = STATS[e.role];
     const slowed = this.bulletTime && !(e.role === "boss" && e.phase === 3) ? 0.4 : 1;
-    /* Repeat yourself and they start to read it. The boss reads your style. */
+    /* Repeat yourself and they start to read it. He reads it best. */
     const habit = this.recent.filter((m) => m === name).length - 1;
-    const lean = e.role === "boss" ? (this.style.gun - this.style.fist) / (this.style.gun + this.style.fist + 8) : 0;
-    const gun = name === "gun";
-    const evade = this.hard.dodge * s.dodge * slowed * (gun ? 1.1 + lean : move.hits[0] > 0.17 ? 1.4 : 0.5);
-    const block = gun ? 0 : Math.min(0.6, (this.hard.block + Math.max(0, habit) * 0.12) * s.block * slowed * (1 - lean * 0.6));
+    const evade = this.hard.dodge * s.dodge * slowed * (move.hits[0] > 0.17 ? 1.4 : 0.5);
+    const block = Math.min(0.6, (this.hard.block + Math.max(0, habit) * 0.12) * s.block * slowed);
     const roll = Math.random();
     e.alert = 0.5;
-    if (roll < evade) this.sidestep(e, gun);
+    if (roll < evade) this.sidestep(e);
     else if (roll < evade + block) {
       e.state = "block";
       e.t = 0;
@@ -1553,14 +1482,13 @@ export class Game {
     }
   }
 
-  private sidestep(e: Enemy, gun = false) {
+  private sidestep(e: Enemy) {
     const b = e.body;
     const dx = this.player.x - b.x;
     const dz = this.player.z - b.z;
     const d = Math.hypot(dx, dz) || 1;
     const side = Math.random() > 0.5 ? 1 : -1;
-    /* Across the line of fire, or straight back out of reach. */
-    const back = gun ? 0.15 : 0.8;
+    const back = 0.8;
     const v = e.role === "boss" ? 11 : 8;
     e.vx = (-(dx / d) * back + (-dz / d) * side * (1 - back)) * v;
     e.vz = (-(dz / d) * back + (dx / d) * side * (1 - back)) * v;
@@ -1569,7 +1497,7 @@ export class Game {
     e.streak = 0;
     e.alert = 1.1;
     e.orbit = side;
-    b.play("aerial", undefined, side < 0);
+    b.play(e.role === "striker" && Math.random() < 0.5 ? "sideFlip" : "aerial", undefined, side < 0);
     this.fx.wind(tmp.set(b.x, 1, b.z), e.vx / v, e.vz / v, e.role === "boss" ? 4 : 2, 3);
     this.sound?.play("dodge");
   }
@@ -1654,7 +1582,6 @@ export class Game {
     e.t = 0;
     e.vx = vx;
     e.vz = vz;
-    e.body.aim = "none";
     e.body.play(this.combo % 2 ? "staggerA" : "staggerB");
   }
 
@@ -1665,7 +1592,6 @@ export class Game {
     e.open = seconds;
     e.streak = 0;
     e.poise = STATS[e.role].poise;
-    e.body.aim = "none";
     e.body.spin = 0;
     e.body.y = 0;
     e.body.play("dazed");
@@ -1718,7 +1644,7 @@ export class Game {
     e.t = 0;
     e.open = Infinity;
     e.vx = e.vz = 0;
-    Object.assign(e.body, { y: 0, tip: 0, spin: 0, flip: 0, roll: 0, aim: "none" });
+    Object.assign(e.body, { y: 0, spin: 0, flip: 0, roll: 0 });
     e.body.play("kneel");
     this.locked = e;
     this.slow(0.25, 1.2);
@@ -1727,7 +1653,6 @@ export class Game {
   }
 
   private felled(e: Enemy) {
-    if (e.role === "gunner") this.arsenal.refill(0.12);
     if (!this.waiting.length && !this.enemies.some((o) => o !== e && this.alive(o))) this.slow(0.2, 1.1);
   }
 
@@ -1768,11 +1693,11 @@ export class Game {
     this.fx.burst(at, Math.ceil(count * 0.4), 3.5, SPRAY, 0.022);
   }
 
-  private damagePlayer(amount: number, fromX: number, fromZ: number, how: { by?: Enemy; low?: boolean; heavy?: boolean; bullet?: boolean } = {}) {
+  private damagePlayer(amount: number, fromX: number, fromZ: number, how: { by?: Enemy; low?: boolean; heavy?: boolean } = {}) {
     if (this.state !== "play" || this.exec || this.entrance > 0 || this.vault) return;
     const p = this.player;
     /* A jump clears sweeps and shockwaves, and most fists. */
-    if (!how.bullet && this.dodge <= 0 && p.y > (how.low ? 0.25 : 0.9)) return;
+    if (this.dodge <= 0 && p.y > (how.low ? 0.25 : 0.9)) return;
     if (this.dodge > 0.06) {
       this.focus = Math.min(100, this.focus + 25);
       this.slow(0.22, 0.75);
@@ -1799,7 +1724,7 @@ export class Game {
       this.sound?.play("block");
       this.pvx = -Math.sin(p.yaw) * 4;
       this.pvz = -Math.cos(p.yaw) * 4;
-      amount *= how.heavy ? 0.5 : how.bullet ? 0.4 : 0.12;
+      amount *= how.heavy ? 0.5 : 0.12;
       if (!how.heavy) {
         p.play("blockHit");
         this.hp = Math.max(1, this.hp - amount);
@@ -1828,240 +1753,7 @@ export class Game {
     }
   }
 
-  /* ---------- guns ---------- */
-
-  private holding() {
-    return this.arsenal.current === "twin" ? "pair" : this.arsenal.current === "breaker" ? "long" : "pistol";
-  }
-
-  private reload() {
-    if (this.arsenal.startReload()) {
-      this.sound?.play("reload");
-      this.drawn = Math.max(this.drawn, 0.01);
-    }
-  }
-
-  private supplyNear() {
-    return this.supplies.find((s) => s.light.visible && Math.hypot(s.x - this.player.x, s.z - this.player.z) < 2.1);
-  }
-
-  private resupply() {
-    const s = this.supplyNear();
-    if (!s) return;
-    s.light.visible = false;
-    this.arsenal.refill(1);
-    this.hp = Math.min(100, this.hp + 20);
-    this.hud.line("Ammunition full", 1.4);
-    this.sound?.play("ready");
-    this.fx.ring(tmp.set(s.x, 0.8, s.z), 1.4, PULSE, 0.4);
-  }
-
-  /** Whoever the gun means: the lock, or the nearest to where you look. */
-  private aimTargets(count: number) {
-    const p = this.player;
-    const score = (e: Enemy) => {
-      const dx = e.body.x - p.x;
-      const dz = e.body.z - p.z;
-      const off = Math.abs(angleTo(this.camYaw, Math.atan2(dx, dz)));
-      return e === this.locked ? -9 : off * 9 + Math.hypot(dx, dz) * 0.35 + (e.state === "broken" ? 30 : 0);
-    };
-    return this.enemies
-      .filter((e) => this.alive(e) && e.state !== "drop" && Math.hypot(e.body.x - p.x, e.body.z - p.z) < this.arsenal.weapon.range + 4)
-      .sort((a, b) => score(a) - score(b))
-      .slice(0, count);
-  }
-
-  private stepGuns(dt: number, playing: boolean) {
-    const p = this.player;
-    const { arsenal } = this;
-    const trigger = playing && (this.input.held("shoot") || this.wantShot > 0);
-    /* Gun into melee and back: the unlock lets a shot cut a blow short. */
-    const free = !this.move || (can("gunCombo", this.round) && this.moveTime > this.move.hits[this.move.hits.length - 1] + 0.04);
-    if (trigger && free && this.hurtLock <= 0) {
-      if (this.move) {
-        this.move = null;
-        p.spin = p.flip = 0;
-        p.play(null);
-      }
-      const marks = can("deadTime", this.round) && this.bulletTime ? 3 : arsenal.current === "twin" ? 2 : 1;
-      const targets = this.aimTargets(marks);
-      const e = targets[this.shotCount % Math.max(1, targets.length)];
-      if (e) {
-        this.target = e;
-        const dx = e.body.x - p.x;
-        const dz = e.body.z - p.z;
-        p.yaw += angleTo(p.yaw, Math.atan2(dx, dz)) * damp(targets.length > 1 ? 60 : 30, dt);
-        p.aimPitch = Math.atan2(e.body.y - p.y, Math.max(1, Math.hypot(dx, dz)));
-      } else {
-        p.yaw += angleTo(p.yaw, this.camYaw) * damp(24, dt);
-        p.aimPitch = 0;
-      }
-      if (this.drawn <= 0) this.sound?.play("ready");
-      this.drawn = this.drawn <= 0 ? 0.7 : Math.max(this.drawn, 0.55);
-      /* The first round waits for the arm to come up. */
-      if (this.drawn <= 0.62) {
-        const result = arsenal.fire();
-        if (result === "shot") this.fireGun(e ?? null);
-        else if (result === "empty") {
-          if (arsenal.reserve) this.reload();
-          else if (this.wantShot > 0) {
-            this.wantShot = 0;
-            this.sound?.play("empty");
-            this.hud.line("Out of ammunition. Find a lit crate.", 1.6);
-          }
-        }
-      }
-    }
-    if (this.drawn > 0) this.drawn -= dt;
-    const reloading = arsenal.reloading > 0 && !this.move && this.dodge <= 0;
-    const out = (this.drawn > 0 || reloading) && !this.move && !this.exec;
-    if (!this.move && !this.exec) p.arm(out ? this.holding() : "none");
-    if (!this.exec) p.aim = !out || this.blocking ? "none" : reloading ? "reload" : arsenal.current === "twin" ? "two" : "one";
-    this.aiming += ((this.drawn > 0 && !reloading ? 1 : 0) - this.aiming) * damp(9, dt);
-  }
-
-  private muzzleFlash(left: boolean) {
-    const p = this.player;
-    p.muzzle(left, tmp3);
-    this.flare.position.copy(tmp3);
-    this.flare.visible = true;
-    this.flare.scale.setScalar(0.7 + Math.random() * 0.5);
-    this.flareFor = 0.05;
-    tmp2.set(Math.sin(p.yaw), 0.15, Math.cos(p.yaw));
-    this.fx.burst(tmp3, 7, 5, SPARK, 0.07, tmp2);
-    const side = left ? 1 : -1;
-    this.fx.casing(tmp3.addScaledVector(tmp2, -0.2), Math.cos(p.yaw) * side, -Math.sin(p.yaw) * side);
-    this.sound?.play(this.arsenal.current === "breaker" ? "boom" : "shot");
-    this.shake = Math.max(this.shake, this.arsenal.weapon.recoil * 0.3);
-    this.buzz(14);
-  }
-  private flareFor = 0;
-
-  private fireGun(e: Enemy | null) {
-    const p = this.player;
-    const w = this.arsenal.weapon;
-    this.shotCount++;
-    this.sinceShot = 0;
-    if (!can("gunCombo", this.round)) this.path = "";
-    else this.chainTimer = 0.95;
-    this.shotSide = this.arsenal.current === "twin" && !this.shotSide;
-    p.recoil = w.recoil;
-    p.muzzle(this.shotSide, tmp);
-    const from = tmp.clone();
-    this.muzzleFlash(this.shotSide);
-    const to = e ? tmp2.set(e.body.x, e.body.y + 1.2 * e.body.scale, e.body.z) : tmp2.set(p.x + Math.sin(this.camYaw) * 20, 1.2, p.z + Math.cos(this.camYaw) * 20);
-    const dir = to.sub(from).normalize();
-    /* Aim assist is for the turn; a shot at point blank must still leave forwards. */
-    if (e && Math.hypot(e.body.x - p.x, e.body.z - p.z) < 1.6) dir.set(Math.sin(p.yaw), 0, Math.cos(p.yaw));
-    const aim = dir.clone();
-    for (let i = 0; i < w.pellets; i++) {
-      dir.copy(aim);
-      dir.x += (Math.random() - 0.5) * w.spread * 2;
-      dir.y += (Math.random() - 0.5) * w.spread;
-      dir.z += (Math.random() - 0.5) * w.spread * 2;
-      this.launchBullet(from, dir.normalize(), 85, true, w.damage, w.knock, w.range / 85);
-    }
-    if (e) this.provoke(e, MOVES.jab, "gun");
-  }
-
-  private launchBullet(from: THREE.Vector3, dir: THREE.Vector3, speed: number, mine: boolean, damage: number, knock: number, life: number) {
-    const b = this.bullets.find((s) => s.life <= 0 && s.mine === mine);
-    if (!b) return;
-    Object.assign(b, { life, damage, knock, near: false });
-    b.v.copy(dir).multiplyScalar(speed);
-    b.mesh.position.copy(from);
-    b.mesh.lookAt(tmp2.copy(from).add(dir));
-  }
-
-  private stepBullets(dt: number) {
-    const p = this.player;
-    this.flareFor -= dt;
-    if (this.flareFor <= 0) this.flare.visible = false;
-    for (const s of this.bullets) {
-      s.mesh.visible = s.life > 0;
-      if (s.life <= 0) continue;
-      s.life -= dt;
-      const from = shotFrom.copy(s.mesh.position);
-      const to = shotTo.copy(from).addScaledVector(s.v, dt);
-      const wall = to.y < 0.02 ? 1 : firstHit(from, to, STATICS);
-      if (wall !== null) {
-        s.life = 0;
-        this.impact(from.lerp(to, wall), SPARK, 10);
-        if (to.y >= 0.02) this.sound?.play("clang");
-        continue;
-      }
-      const pane = this.roof.panels.findIndex((g) => !g.broken && segmentBox(from, to, g) !== null);
-      if (pane >= 0) this.breakGlass(pane, s.v.x * 0.05, s.v.z * 0.05);
-      s.mesh.position.copy(to);
-      if (s.mine) this.bulletHits(s, from, to);
-      else if (!s.near && this.passes(from, to, p.x, p.z, 0.42) && Math.abs(to.y - (p.y + 1)) < 0.95) {
-        s.near = true;
-        const dodged = this.dodge > 0.06;
-        this.damagePlayer(s.damage, from.x, from.z, { bullet: true });
-        if (!dodged) s.life = 0;
-      }
-    }
-  }
-
-  /** Closest approach of a step's path to a point, on the ground plane. */
-  private passes(from: THREE.Vector3, to: THREE.Vector3, x: number, z: number, r: number) {
-    const dx = to.x - from.x;
-    const dz = to.z - from.z;
-    const u = clamp01(((x - from.x) * dx + (z - from.z) * dz) / (dx * dx + dz * dz || 1));
-    return Math.hypot(from.x + dx * u - x, from.z + dz * u - z) < r;
-  }
-
-  private bulletHits(s: Bullet, from: THREE.Vector3, to: THREE.Vector3) {
-    for (const e of this.enemies) {
-      const b = e.body;
-      if (!this.alive(e) || e.state === "held" || to.y < b.y - 0.1 || from.y > b.y + 2.1 * b.scale + 0.3) continue;
-      if (e.state === "dodge" && e.t < 0.3) continue;
-      if (!this.passes(from, to, b.x, b.z, 0.45)) continue;
-      s.life = 0;
-      return this.shootEnemy(e, s.damage, s.knock, s.v);
-    }
-    for (const prop of this.roof.props) {
-      if (prop.y < -1 || !this.passes(from, to, prop.x, prop.z, prop.r) || from.y > prop.y + 1) continue;
-      s.life = 0;
-      if (prop.kind === "barrel") this.explode(prop);
-      else {
-        this.shove(prop, (s.v.x * 0.03) / prop.mass, (s.v.z * 0.03) / prop.mass);
-        this.impact(tmp.copy(to), SPARK, 8);
-      }
-      return;
-    }
-  }
-
-  private shootEnemy(e: Enemy, damage: number, knock: number, v: THREE.Vector3) {
-    const b = e.body;
-    const k = 1 / (Math.hypot(v.x, v.z) || 1);
-    const at = tmp.set(b.x - v.x * k * 0.3, b.y + 1.25 * b.scale, b.z - v.z * k * 0.3);
-    if (e.state === "broken") return;
-    const guarded = e.state === "block";
-    this.credit(1, 1.5);
-    this.style.gun += 0.5;
-    this.harm(e, damage * (guarded ? 0.3 : e.open > 0 ? 1.4 : 1));
-    e.poise -= damage * (guarded ? 1 : 0.5);
-    this.impact(at, guarded ? 0xbfe4ff : HIT, 7);
-    this.sound?.play(guarded ? "block" : "hit");
-    if (guarded) return void (e.poise <= 0 && this.stun(e, 2));
-    b.flash = 1;
-    if ((e.state as EnemyState) === "broken" || e.state === "recover") return;
-    if (e.state === "knocked") {
-      /* Shots keep a launched body in the air. */
-      e.vy = Math.max(e.vy, 2.6);
-      e.float = 0.35;
-      e.vx += v.x * k * 0.6;
-      e.vz += v.z * k * 0.6;
-      if (e.hp <= 0) this.felled(e);
-    } else if (e.hp <= 0) {
-      this.felled(e);
-      this.knock(e, v.x * k * Math.max(5, knock), 3, v.z * k * Math.max(5, knock));
-    } else if (e.poise <= 0 && e.open <= 0) this.stun(e, 1.8);
-    else if (e.role === "warden" || e.role === "gunner") this.reel(e, v.x * k * knock, v.z * k * knock);
-  }
-
-  /** A shot barrel, and everything near it. */
+  /** A barrel going up, and everything near it. */
   private explode(prop: Prop) {
     const at = new THREE.Vector3(prop.x, 0.7, prop.z);
     prop.y = -100;
@@ -2145,7 +1837,7 @@ export class Game {
       const s = distance - (foe === this.locked ? 5 : 0) - (foe.open > 0 ? 2 : 0);
       if (s >= score) continue;
       const kind = chooseFinisher({
-        round: this.round, distance, airborne: foe.state === "knocked" && foe.body.y > 0.7, ammo: this.arsenal.magazine, armed: this.sinceShot < 1.2 || this.drawn > 0,
+        round: this.round, distance, airborne: foe.state === "knocked" && foe.body.y > 0.7,
         wall: this.backstop(foe) !== null, crowd: this.enemies.filter((e) => this.alive(e) && Math.hypot(e.body.x - p.x, e.body.z - p.z) < 4.4).length,
         bulletTime: this.bulletTime, bossOpen: foe.state === "broken", last: this.lastFinisher,
       });
@@ -2161,36 +1853,102 @@ export class Game {
     const offer = this.exec ? null : this.seekFinisher();
     if (!offer) return;
     const { kind, foe } = offer;
-    const p = this.player;
     const scripts = FINISHERS[kind];
-    const script = scripts[kind === "martial" ? this.martial++ % scripts.length : 0];
+    const fresh = scripts.filter((o) => o.name !== this.lastScript);
+    const pool = fresh.length ? fresh : scripts;
     if (this.tens() > this.spent) this.spent = this.tens();
     this.lastFinisher = kind;
-    this.move = null;
-    this.dodge = 0;
-    this.drawn = 0;
-    this.blocking = this.falling = false;
-    this.buffered = null;
-    this.target = foe;
-    p.spin = p.flip = p.roll = 0;
-    p.aim = "none";
-    const dx = foe.body.x - p.x;
-    const dz = foe.body.z - p.z;
-    const out = kind === "wall" ? this.backstop(foe) : null;
-    foe.state = "held";
-    foe.t = 0;
-    foe.vx = foe.vy = foe.vz = 0;
-    Object.assign(foe.body, { tip: 0, spin: 0, flip: 0, roll: 0, aim: "none" });
-    if (kind !== "aerial") foe.body.play("dazed");
-    const queue = script.everyone ? this.aimTargets(5) : [];
-    this.exec = { script, kind, foe, t: 0, beat: 0, gap: script.gap || Math.hypot(dx, dz), yaw: out ?? Math.atan2(dx, dz), queue, done: false };
-    this.cineReach = script.reach;
-    this.shot = this.frameShot(this.exec);
-    this.hud.move(script.name, true);
+    this.perform(pool[Math.floor(Math.random() * pool.length)], kind, foe, (kind === "wall" && this.backstop(foe)) || null);
+    this.shot = this.frameShot(this.exec!);
     this.sound?.play("slow");
     this.slow(0.55, 0.3);
     this.buzz(40);
     if (kind === "ultimate") this.strikeLightning();
+  }
+
+  /** Takes hold of somebody and starts the script. */
+  private perform(script: FinisherScript, kind: FinisherKind, foe: Enemy, out: number | null, turn = 0) {
+    const p = this.player;
+    this.move = null;
+    this.dodge = 0;
+    this.blocking = this.falling = false;
+    this.buffered = null;
+    this.target = foe;
+    p.spin = p.flip = p.roll = 0;
+    const dx = foe.body.x - p.x;
+    const dz = foe.body.z - p.z;
+    const yaw = out ?? Math.atan2(dx, dz);
+    this.hold(foe);
+    if (kind !== "aerial" && !script.grab) foe.body.play("dazed");
+    const queue = script.everyone
+      ? this.enemies.filter((e) => e !== foe && this.hittable(e) && Math.hypot(e.body.x - p.x, e.body.z - p.z) < 15).sort((a, b) => Math.hypot(a.body.x - p.x, a.body.z - p.z) - Math.hypot(b.body.x - p.x, b.body.z - p.z))
+      : [];
+    this.exec = { script, kind, foe, t: 0, beat: 0, gap: script.gap || Math.hypot(dx, dz), yaw, from: yaw, turn, queue };
+    this.lastScript = script.name;
+    this.cineReach = script.reach;
+    this.hud.move(script.name, !script.grab);
+  }
+
+  private hold(foe: Enemy) {
+    foe.state = "held";
+    foe.t = 0;
+    foe.vx = foe.vy = foe.vz = 0;
+    Object.assign(foe.body, { spin: 0, flip: 0, roll: 0 });
+  }
+
+  /** Throws stay in the ordinary view; finishers take it over. */
+  private get filming() {
+    return this.exec && !this.exec.script.grab ? this.exec : null;
+  }
+
+  /** Whoever is lying close enough to stamp on. */
+  private fallen() {
+    const p = this.player;
+    return this.enemies.find((e) => e.state === "down" && e.hp > 0 && Math.hypot(e.body.x - p.x, e.body.z - p.z) < 2) ?? null;
+  }
+
+  private stampOn(e: Enemy, move: Move) {
+    const { x, z } = e.body;
+    this.credit(1, 5);
+    this.harm(e, move.damage * (1 + Math.min(0.5, this.combo * 0.015)));
+    e.body.flash = 1;
+    e.t = 0;
+    this.impact(tmp.set(x, 0.3, z), SPARK, 14);
+    if (move.heavy) this.crater(x, z, 0.7);
+    this.sound?.play("heavy");
+    this.hitStop = Math.max(this.hitStop, 0.05);
+    this.shake = Math.max(this.shake, 0.22);
+    if (e.hp > 0) return;
+    e.state = "dead";
+    this.felled(e);
+  }
+
+  /** Close hands on someone, then throw them where the stick points. */
+  private grab(wx: number, wz: number, wish: number) {
+    const p = this.player;
+    if (p.y > 0.05) return;
+    const foe = this.pick(wx, wz, 3.4);
+    if (!foe || foe.body.y > 0.2 || foe.state === "knocked" || foe.state === "broken" || foe.state === "getup" || foe.state === "dodge") return this.hud.line("Get closer to grab", 0.8);
+    const facing = Math.atan2(foe.body.x - p.x, foe.body.z - p.z);
+    if ((foe.role === "elite" || foe.role === "boss") && foe.open <= 0 && foe.poise > STATS[foe.role].poise * 0.5) {
+      p.yaw = facing;
+      this.pvx = -Math.sin(facing) * 9;
+      this.pvz = -Math.cos(facing) * 9;
+      this.hurtLock = 0.3;
+      p.play("staggerA");
+      this.sound?.play("block");
+      return this.hud.line("Too strong. Wear them down first.", 1.2);
+    }
+    const push = Math.atan2(wx, wz);
+    const back = wish > 0.5 && Math.abs(angleTo(facing, push)) > 2;
+    const over = can("throws", this.round);
+    const turns = (over ? ["knees", "shoulder", "hammer", "suplex"] : ["knees", "hammer"]) as (keyof typeof THROWS)[];
+    const name = wish <= 0.5 ? turns[this.throws++ % turns.length] : !back ? "hammer" : over ? (this.throws++ % 2 ? "suplex" : "shoulder") : "knees";
+    this.chainTimer = 0;
+    p.yaw = facing;
+    /* Once right round and on to where you are pointing. */
+    this.perform(THROWS[name], "martial", foe, null, Math.PI * 2 + (wish > 0.5 ? angleTo(facing, push) : 0));
+    this.sound?.play("swing");
   }
 
   /** One steady three-quarter view, whichever is the shortest turn from where
@@ -2222,8 +1980,31 @@ export class Game {
     const { script, foe } = x;
     x.t += dt;
     const during = (span: [number, number, number] | undefined) => (span ? clamp01((x.t - span[0]) / (span[1] - span[0])) : 0);
-    const rise = script.rise;
-    if (!script.everyone) {
+    const { rise, swing, over } = script;
+    const swung = during(swing && [...swing, 1]);
+    const carried = during(over && [over[0], over[1], 1]);
+    if (swing && x.t > swing[0]) {
+      /* Feet planted, they go round at arm's length and take others with them. */
+      const u = swung * swung * (1.6 - 0.6 * swung);
+      x.yaw = x.from + x.turn * u;
+      p.yaw = x.yaw;
+      if (foe.state === "held") {
+        foe.body.x = p.x + Math.sin(x.yaw) * (x.gap + swung * 0.45);
+        foe.body.z = p.z + Math.cos(x.yaw) * (x.gap + swung * 0.45);
+        foe.body.y = Math.sin(Math.min(1, swung * 3) * Math.PI * 0.5) * 0.4;
+        this.bowl(foe, x.yaw);
+      }
+    } else if (over && x.t > over[0] - 0.2) {
+      if (over[2] > 0) x.yaw = x.from + Math.PI;
+      p.yaw += angleTo(p.yaw, x.yaw) * damp(24, dt);
+      if (foe.state === "held") {
+        /* An arc from in front, over the head, to behind. */
+        const along = Math.cos(carried * Math.PI) * x.gap;
+        foe.body.x = p.x + Math.sin(x.from) * along;
+        foe.body.z = p.z + Math.cos(x.from) * along;
+        foe.body.y = Math.sin(carried * Math.PI) * 1.25;
+      }
+    } else if (!script.everyone || foe.state === "held") {
       p.yaw += angleTo(p.yaw, x.yaw) * damp(20, dt);
       const k = damp(16, dt);
       p.x += (foe.body.x - Math.sin(x.yaw) * x.gap - p.x) * k;
@@ -2239,16 +2020,15 @@ export class Game {
       p.y = lift;
       if (foe.state === "held") foe.body.y = Math.max(0, lift + (u > 0 && u < 1 ? 0.12 : 0));
     } else p.y += (0 - p.y) * damp(14, dt);
-    if (foe.state === "held") foe.body.yaw = x.yaw + Math.PI;
+    if (foe.state === "held") foe.body.yaw = (over ? x.from : x.yaw) + Math.PI;
 
     while (x.beat < script.beats.length && x.t >= script.beats[x.beat].t) this.playBeat(x, script.beats[x.beat++]);
     if (x.t < script.length) return;
     if (foe.state === "held") this.release(x, [6, 3]);
     this.exec = null;
     p.y = p.spin = p.flip = 0;
-    p.arm("none");
-    p.aim = "none";
     this.pvx = this.pvz = this.pvy = 0;
+    if (script.grab) return;
     /* The next one is on offer straight away, for a while. */
     if (can("deadTime", this.round)) this.chainFinish = 2.6;
     this.comboTimer = COMBO_WINDOW;
@@ -2256,34 +2036,33 @@ export class Game {
 
   private playBeat(x: Execution, beat: Beat) {
     const p = this.player;
-    let foe = x.foe;
-    if (x.script.everyone) {
-      foe = x.queue.find((e) => this.alive(e)) ?? x.foe;
-      x.queue = x.queue.filter((e) => e !== foe);
-      if (!this.alive(foe)) return;
-      p.yaw = Math.atan2(foe.body.x - p.x, foe.body.z - p.z);
+    if (beat.next) {
+      const next = x.queue.find((e) => this.hittable(e));
+      if (!next) {
+        /* Nobody left standing: hold the pose a moment and hand back control. */
+        x.beat = x.script.beats.length;
+        x.t = Math.max(x.t, x.script.length - 0.35);
+        return;
+      }
+      x.queue = x.queue.filter((e) => e !== next);
+      x.foe = next;
+      this.hold(next);
+      next.body.play("dazed");
+      x.yaw = Math.atan2(next.body.x - p.x, next.body.z - p.z);
+      this.fx.wind(tmp.set(p.x, 1, p.z), Math.sin(x.yaw), Math.cos(x.yaw), 7, 6);
+      this.rush = 1;
     }
+    const { foe } = x;
     const b = foe.body;
     if (beat.clip) {
       const rest = x.script.beats.slice(x.beat).filter((b) => b.clip || b.hit);
       const next = rest.findIndex((b) => b.clip);
       p.play(beat.clip, rest.slice(0, next < 0 ? undefined : next).map((b) => b.t - beat.t));
-      p.aim = "none";
       this.sound?.play("swing");
-    }
-    if (beat.shot) {
-      p.arm(this.holding());
-      if (!beat.clip && !p.playing("pointBlank")) p.aim = this.arsenal.current === "twin" ? "two" : "one";
-      p.aimPitch = 0;
-      p.recoil = 0.5;
-      this.arsenal.spend(1);
-      this.muzzleFlash(false);
-      const from = tmp3.clone();
-      this.launchBullet(from, new THREE.Vector3(b.x - from.x, b.y + 1.25 - from.y, b.z - from.z).normalize(), 85, true, 0, 0, Math.max(0.02, Math.hypot(b.x - from.x, b.z - from.z) / 85));
     }
     if (beat.foe) {
       /* Held in the air they turn slowly, all the way to the blow that drops them. */
-      const drop = x.script.beats.find((o) => o.launch)!.t - beat.t;
+      const drop = (x.script.beats.find((o) => o.launch)?.t ?? x.script.length) - beat.t;
       b.play(beat.foe, beat.foe === "airborne" ? [drop * 1.35] : undefined);
     }
     if (beat.hit) {
@@ -2297,14 +2076,15 @@ export class Game {
       this.hitStop = big ? 0.1 : 0.045;
       this.shake = Math.max(this.shake, big ? 0.45 : 0.16);
       this.buzz(big ? 45 : 15);
-      if (big) this.slow(x.script.everyone ? 0.5 : 0.28, 0.45);
+      if (x.script.grab) this.harm(foe, 5);
+      else if (big) this.slow(x.script.everyone ? 0.5 : 0.28, x.script.everyone ? 0.16 : 0.45);
       if (x.script.everyone) {
         this.harm(foe, 110);
         if (foe.role !== "boss" && foe.hp <= 0) this.knock(foe, Math.sin(p.yaw) * 9, 3.6, Math.cos(p.yaw) * 9);
         else if (foe.role !== "boss") this.reel(foe, Math.sin(p.yaw) * 4, Math.cos(p.yaw) * 4);
       }
     }
-    if (beat.blast && !beat.launch) this.crater(p.x + Math.sin(p.yaw) * 0.45, p.z + Math.cos(p.yaw) * 0.45, beat.blast > 5 ? 1.6 : 1);
+    if (beat.blast && (p.playing("slam") || p.playing("pound"))) this.crater(p.x + Math.sin(p.yaw) * 0.45, p.z + Math.cos(p.yaw) * 0.45, beat.blast > 5 ? 1.6 : 1);
     if (beat.blast) this.blast(beat.blast, foe, !!beat.launch);
     if (beat.launch && foe.state === "held") this.release(x, beat.launch);
   }
@@ -2312,6 +2092,15 @@ export class Game {
   /** Lets go of them, for good unless it is a boss who still has fight left. */
   private release(x: Execution, launch: [number, number]) {
     const { foe } = x;
+    if (x.script.grab) {
+      foe.state = "stagger";
+      this.credit(1, 6);
+      this.harm(foe, x.script.grab);
+      if (foe.hp <= 0) this.felled(foe);
+      /* Hurting the boss may just have turned a phase, which shakes you off. */
+      if ((foe.state as EnemyState) === "stagger") this.knock(foe, Math.sin(x.yaw) * launch[0], launch[1], Math.cos(x.yaw) * launch[0]);
+      return;
+    }
     if (foe.role === "boss" && x.kind !== "ultimate") {
       foe.open = 0;
       foe.state = "stagger";
@@ -2327,6 +2116,22 @@ export class Game {
       this.strikeLightning();
       this.slow(0.2, 2);
       this.shake = 1;
+    }
+  }
+
+  /** Anyone standing where a swung body passes goes down with it. */
+  private bowl(foe: Enemy, yaw: number) {
+    for (const e of this.enemies) {
+      if (e === foe || !this.hittable(e) || e.state === "knocked" || e.state === "broken" || Math.hypot(e.body.x - foe.body.x, e.body.z - foe.body.z) > 1.05) continue;
+      this.credit(1, 2);
+      this.harm(e, 14);
+      e.body.flash = 1;
+      this.impact(tmp.set(e.body.x, 1.1, e.body.z), HIT, 12);
+      this.sound?.play("hit");
+      this.shake = Math.max(this.shake, 0.2);
+      if (e.hp <= 0) this.felled(e);
+      if (e.role === "boss") this.reel(e, Math.cos(yaw) * 5, -Math.sin(yaw) * 5);
+      else this.knock(e, (Math.cos(yaw) + Math.sin(yaw)) * 6, 4, (Math.cos(yaw) - Math.sin(yaw)) * 6);
     }
   }
 
@@ -2367,7 +2172,7 @@ export class Game {
       e.poise = Math.min(s.poise, e.poise + dt * s.poise * 0.16);
       e.streak = 0;
     }
-    e.mark.visible = e.laser.visible = false;
+    e.mark.visible = false;
     const windup = this.hard.windup * e.attack.windup * 0.62;
     const face = (rate: number) => (b.yaw += angleTo(b.yaw, Math.atan2(dx, dz)) * damp(rate, dt));
     const friction = (rate: number) => {
@@ -2399,13 +2204,11 @@ export class Game {
         this.steer(e, dt, dx, dz, dist);
         break;
       case "windup": {
-        const { gun } = e.attack;
-        face(gun ? (e.t < windup - 0.18 ? 9 : 0) : 8);
+        face(8);
         friction(9);
         e.mark.visible = true;
         e.mark.position.set(b.x, b.y + 2.15 * b.scale, b.z);
         e.mark.scale.setScalar(0.35 + clamp01(e.t / windup) * 0.4);
-        if (gun) this.aimLaser(e, clamp01(e.t / windup));
         if (e.t >= windup) this.throwAttack(e);
         break;
       }
@@ -2538,32 +2341,30 @@ export class Game {
     e.state = "windup";
     e.t = this.hard.windup * e.attack.windup * 0.62 * (1 - warning);
     e.body.spin = 0;
-    e.body.play(e.attack.gun ? "aim" : "windup");
-    if (e.role === "boss") e.body.arm(e.attack.gun ? "pistol" : "none");
+    e.body.play("windup");
   }
 
   /** Approach, hold a ring, spread round you, and ask to attack. */
   private steer(e: Enemy, dt: number, dx: number, dz: number, dist: number) {
     const b = e.body;
     const { hard } = this;
-    const gun = e.role === "gunner";
     const boss = e.role === "boss";
     const busy = (o: Enemy) => o.state === "windup" || o.state === "attack";
-    const attacking = this.enemies.filter((o) => busy(o) && o.attack.gun === (gun || undefined)).length;
+    const attacking = this.enemies.filter((o) => busy(o)).length;
     const heat = 1 + Math.min(0.6, this.combo * 0.012);
     e.cooldown -= dt * heat;
     const allowed = this.state === "play" && this.entrance <= 0 && !this.exec;
-    const ready = e.cooldown <= 0 && allowed && attacking < (gun ? hard.shooters : hard.attackers);
+    const ready = e.cooldown <= 0 && allowed && attacking < hard.attackers;
     const nx = dx / dist;
     const nz = dz / dist;
-    const clear = !(gun || boss) || firstHit({ x: b.x, y: 1.3, z: b.z }, { x: this.player.x, y: 1.2, z: this.player.z }, STATICS) === null;
+    const clear = !boss || firstHit({ x: b.x, y: 1.3, z: b.z }, { x: this.player.x, y: 1.2, z: this.player.z }, STATICS) === null;
 
     if (ready && clear) {
       const options = repertoire(e.role, this.round, e.phase).filter((n) => dist >= ATTACKS[n].from && dist <= ATTACKS[n].to);
       if (options.length) return this.begins(e, options[Math.floor(Math.random() * options.length)]);
     }
 
-    const want = gun ? 11 : ready ? 1.3 : boss ? 3.2 : 5;
+    const want = ready ? 1.3 : boss ? 3.2 : e.role === "striker" ? 4 : 5;
     let gx = nx * Math.max(-1, Math.min(1, (dist - want) * 0.9));
     let gz = nz * Math.max(-1, Math.min(1, (dist - want) * 0.9));
     if (!ready || !clear) {
@@ -2611,8 +2412,9 @@ export class Game {
     e.state = "attack";
     e.t = 0;
     e.thrown = 0;
-    e.body.play(e.attack.clip, e.attack.hits);
-    if (!e.attack.gun) this.sound?.play("swing");
+    const clips = [e.attack.clip, ...((e.attack as Attack).also ?? [])];
+    e.body.play(clips[Math.floor(Math.random() * clips.length)], e.attack.hits, Math.random() < 0.4);
+    this.sound?.play("swing");
   }
 
   private stepAttack(e: Enemy, dt: number, dx: number, dz: number, dist: number) {
@@ -2625,7 +2427,7 @@ export class Game {
       const v = dist > 1.25 ? a.lunge : 0;
       e.vx = (dx / dist) * v;
       e.vz = (dz / dist) * v;
-      if (!a.gun) b.yaw += angleTo(b.yaw, Math.atan2(dx, dz)) * damp(6, dt);
+      b.yaw += angleTo(b.yaw, Math.atan2(dx, dz)) * damp(6, dt);
     } else {
       const k = Math.exp(-9 * dt);
       e.vx *= k;
@@ -2635,13 +2437,12 @@ export class Game {
     if (a.spin) b.spin = smooth(0, end * 0.7, e.t) * Math.PI * 2 * a.spin;
     while (e.thrown < a.hits.length && e.t >= a.hits[e.thrown]) {
       e.thrown++;
-      if (a.gun) this.enemyShot(e);
-      else if (a.shock) {
+      if (a.shock) {
         this.fx.ring(tmp.set(b.x, 0.06, b.z), a.shock * 1.15, 0xff4a5a, 0.5);
         this.crater(b.x + Math.sin(b.yaw) * 0.45, b.z + Math.cos(b.yaw) * 0.45, 1.4);
       }
       const damage = STATS[e.role].damage * this.hard.damage * a.damage;
-      if (!a.gun && dist < a.reach * b.scale) this.damagePlayer(damage, b.x, b.z, { by: e, low: a.low, heavy: a.heavy });
+      if (dist < a.reach * b.scale) this.damagePlayer(damage, b.x, b.z, { by: e, low: a.low, heavy: a.heavy });
       /* A counter may just have ended this. */
       if (e.state !== "attack") return;
     }
@@ -2653,30 +2454,7 @@ export class Game {
     }
     e.state = "recover";
     e.t = 0;
-    e.cooldown = (e.role === "boss" ? 0.75 - e.phase * 0.17 : this.hard.cooldown * (0.8 + Math.random() * 0.9)) + (a.gun ? 0.9 : 0);
-  }
-
-  private aimLaser(e: Enemy, k: number) {
-    const b = e.body;
-    b.muzzle(false, tmp);
-    const to = tmp2.set(tmp.x + Math.sin(b.yaw) * 40, tmp.y, tmp.z + Math.cos(b.yaw) * 40);
-    const hit = firstHit(tmp, to, STATICS);
-    e.laser.visible = true;
-    e.laser.position.copy(tmp);
-    e.laser.rotation.y = b.yaw;
-    e.laser.scale.set(1, 1, 40 * (hit ?? 1));
-    e.laser.material.opacity = 0.12 + k * k * 0.6;
-  }
-
-  private enemyShot(e: Enemy) {
-    const b = e.body;
-    const p = this.player;
-    b.muzzle(false, tmp3);
-    this.fx.burst(tmp3, 10, 5, SPARK, 0.12);
-    this.sound?.play("shot");
-    /* Down the line the laser drew, at the height of whoever it was meant for. */
-    const dir = new THREE.Vector3(Math.sin(b.yaw), Math.max(-0.2, Math.min(0.3, (p.y + 1.15 - tmp3.y) / Math.max(3, Math.hypot(p.x - b.x, p.z - b.z)))), Math.cos(b.yaw)).normalize();
-    this.launchBullet(tmp3.clone(), dir, 34, false, STATS[e.role].damage * this.hard.damage * e.attack.damage, 0, 1.4);
+    e.cooldown = (e.role === "boss" ? 0.75 - e.phase * 0.17 : this.hard.cooldown * (0.8 + Math.random() * 0.9));
   }
 
   /** A thrown body against the world: machinery, loose props, glass, people. */
@@ -2715,6 +2493,10 @@ export class Game {
     for (const prop of this.roof.props) {
       const d = Math.hypot(prop.x - b.x, prop.z - b.z);
       if (prop.y < -1 || d > prop.r + 0.4 || b.y > 1.2 || speed < 2) continue;
+      if (prop.kind === "barrel" && speed > 6) {
+        this.explode(prop);
+        continue;
+      }
       this.shove(prop, (e.vx * 0.8) / prop.mass, (e.vz * 0.8) / prop.mass);
       e.vx *= 0.6;
       e.vz *= 0.6;
@@ -2830,14 +2612,14 @@ export class Game {
     const p = this.player;
     const look = this.input.look;
     this.lookIdle = look.x || look.y ? 0 : this.lookIdle + realDt;
-    if (!this.exec) this.camYaw -= look.x;
+    if (!this.filming) this.camYaw -= look.x;
     this.camPitch = Math.max(-0.22, Math.min(1.05, this.camPitch + look.y));
 
     const playing = this.state === "play" || this.state === "won" || this.state === "lost";
     this.drama += ((playing ? clamp01((this.combo - 6) / 12) : 0) - this.drama) * damp(1.6, realDt);
-    this.cine += ((this.exec ? 1 : 0) - this.cine) * damp(this.exec ? 5 : 3.2, realDt);
+    this.cine += ((this.filming ? 1 : 0) - this.cine) * damp(this.filming ? 5 : 3.2, realDt);
     const { cine } = this;
-    if (this.exec) {
+    if (this.filming) {
       /* Glide to the shot and hold it. Your own drag still steers, and when it
          ends the view simply stays there: nothing swings back. */
       this.shot -= look.x;
@@ -2852,7 +2634,7 @@ export class Game {
 
     const boss = this.entrance > 0 ? this.enemies.find((e) => e.role === "boss" && e.state !== "gone") : undefined;
     const follow = this.locked ?? boss ?? (this.settings.autoCamera ? this.pick(0, 0, 14) : null);
-    if (follow && playing && !this.exec && (this.lookIdle > (this.locked ? 0.3 : 1.1) || boss)) {
+    if (follow && playing && !this.filming && (this.lookIdle > (this.locked ? 0.3 : 1.1) || boss)) {
       const off = angleTo(this.camYaw, Math.atan2(follow.body.x - p.x, follow.body.z - p.z));
       /* A dead zone keeps the framing still while the target is on screen. */
       const dead = this.locked || boss ? 0.12 : 0.5 - this.drama * 0.35;
@@ -2862,7 +2644,7 @@ export class Game {
     }
 
     const goal = tmp.set(p.x, 1.45 + Math.max(0, p.y) * 0.65, p.z);
-    if (this.exec) goal.lerp(tmp2.set(this.exec.foe.body.x, 1.35 + Math.max(0, this.exec.foe.body.y) * 0.8, this.exec.foe.body.z), 0.45);
+    if (this.filming) goal.lerp(tmp2.set(this.filming.foe.body.x, 1.35 + Math.max(0, this.filming.foe.body.y) * 0.8, this.filming.foe.body.z), 0.45);
     else if (this.target && this.move && this.hittable(this.target)) goal.lerp(tmp2.set(this.target.body.x, 1.35, this.target.body.z), 0.35);
     if (boss) goal.lerp(tmp2.set(boss.body.x, 1.7 + boss.body.y * 0.7, boss.body.z), smooth(3.4, 2.9, this.entrance) * smooth(0, 0.6, this.entrance) * 0.75);
     /* A slam pulls the eye down to where the body will hit. */
@@ -2870,9 +2652,9 @@ export class Game {
     this.dive += ((diving ? 1 : 0) - this.dive) * damp(diving ? 12 : 2.2, realDt);
     goal.y -= this.dive * 0.95;
     const high = this.focusPoint.y;
-    this.focusPoint.lerp(goal, damp(9 - cine * 6, realDt) * (this.exec ? smooth(0, 0.35, this.exec.t) : 1));
+    this.focusPoint.lerp(goal, damp(9 - cine * 6, realDt) * (this.filming ? smooth(0, 0.35, this.filming.t) : 1));
     /* Glides sideways, but never loses a body on its way down. */
-    if (this.exec || diving) this.focusPoint.y = high + (goal.y - high) * damp(goal.y < high ? 20 : 5, realDt);
+    if (this.filming || diving) this.focusPoint.y = high + (goal.y - high) * damp(goal.y < high ? 20 : 5, realDt);
 
     /* Step back to keep a crowd in frame. */
     let crowd = 0;
@@ -2880,11 +2662,11 @@ export class Game {
     const wide = Math.min(1.3, Math.max(0, crowd - 1) * 0.28);
     const yaw = this.camYaw;
     const pitch = THREE.MathUtils.lerp(this.camPitch + this.dive * 0.1, 0.06, cine);
-    const reach = THREE.MathUtils.lerp(4.5 + wide - this.drama * 0.6 - this.aiming * 1.1, this.cineReach, cine);
+    const reach = THREE.MathUtils.lerp(4.5 + wide - this.drama * 0.6, this.cineReach, cine);
     const cp = Math.cos(pitch);
     const dirX = -Math.sin(yaw) * cp;
     const dirZ = -Math.cos(yaw) * cp;
-    const shoulder = (0.45 + this.aiming * 0.35) * (1 - cine);
+    const shoulder = 0.45 * (1 - cine);
     const ox = this.focusPoint.x - Math.cos(yaw) * shoulder;
     const oz = this.focusPoint.z + Math.sin(yaw) * shoulder;
     const oy = this.focusPoint.y + 0.3;
@@ -2895,7 +2677,7 @@ export class Game {
     const c = this.camera;
     c.position.set(ox + dirX * this.boom, Math.max(0.35, oy + Math.sin(pitch) * this.boom), oz + dirZ * this.boom);
     lookAt.set(ox, oy - 0.1 + this.drama * 0.35, oz);
-    let fov = 58 + this.drama * 7 - cine * 8 - this.aiming * 5 + (this.bulletTime ? 5 : 0) + (this.calm ? 0 : this.rush * 9);
+    let fov = 58 + this.drama * 7 - cine * 8 + (this.bulletTime ? 5 : 0) + (this.calm ? 0 : this.rush * 9);
 
     /* The menu circles the hero; starting a round glides in from there. */
     this.settle = this.state === "menu" ? 0 : Math.min(1, this.settle + realDt / 1.1);
@@ -2931,7 +2713,7 @@ export class Game {
       const u = ((e.body.x - c.x) * tx + (e.body.z - c.z) * tz) / l2;
       const aside = Math.hypot(c.x + tx * clamp01(u) - e.body.x, c.z + tz * clamp01(u) - e.body.z);
       /* In a finisher the whole line is kept clear; in play, just the lens. */
-      const inWay = e !== this.exec?.foe && (this.exec ? u > -0.1 && u < 0.72 && aside < 0.75 : Math.hypot(e.body.x - c.x, e.body.z - c.z) < 0.95 && e.body.y < 1.5);
+      const inWay = e !== this.filming?.foe && (this.filming ? u > -0.1 && u < 0.72 && aside < 0.75 : Math.hypot(e.body.x - c.x, e.body.z - c.z) < 0.95 && e.body.y < 1.5);
       e.body.root.visible = !inWay;
     }
   }
@@ -2939,7 +2721,4 @@ export class Game {
 
 const tmp = new THREE.Vector3();
 const tmp2 = new THREE.Vector3();
-const tmp3 = new THREE.Vector3();
-const shotFrom = new THREE.Vector3();
-const shotTo = new THREE.Vector3();
 const lookAt = new THREE.Vector3();

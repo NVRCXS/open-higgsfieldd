@@ -194,6 +194,29 @@ STRIKES = {
     "dash": ("135_09", 60, 88, [75], "RightHand"),
     "flyingKick": ("75_16", 49, 74, [60], "RightFoot"),
     "backdraft": ("14_01", 233, 268, [240, 249, 259], "RightHand"),
+    # boxing
+    "straight": ("14_01", 1113, 1135, [1123], "RightHand"),
+    "overhand": ("14_02", 1107, 1129, [1117], "RightHand"),
+    "hookL": ("14_01", 720, 741, [728], "LeftHand"),
+    "hookR": ("79_08", 69, 92, [79], "RightHand"),
+    "uppercut": ("14_02", 440, 461, [448], "RightHand"),
+    "gutUpper": ("14_02", 547, 570, [557], "RightHand"),
+    "liver": ("13_17", 604, 632, [613], "LeftHand"),
+    "bodyShots": ("14_03", 805, 831, [811, 816, 821], "RightHand"),
+    "threes": ("17_10", 386, 424, [393, 402, 413], "RightHand"),
+    "chain": ("80_10", 30, 94, [37, 52, 67, 83], "RightHand"),
+    "flurry": ("79_08", 33, 91, [40, 51, 62, 78], "RightHand"),
+    # karate
+    "reverse": ("135_02", 248, 274, [260], "RightHand"),
+    "frontKick": ("86_06", 801, 826, [813], "RightFoot"),
+    "highKick": ("144_09", 217, 244, [226], "LeftFoot"),
+    "smash": ("86_06", 1386, 1413, [1397], "RightHand"),
+    # street
+    "lowKick": ("74_04", 31, 50, [41], "RightFoot"),
+    "crescent": ("89_04", 163, 187, [172], "RightFoot"),
+    "tornado": ("90_07", 163, 197, [176], "LeftFoot"),
+    "kickflip": ("85_06", 165, 209, [170, 182], "RightFoot"),
+    "butterfly": ("88_04", 150, 181, [160, 165], "LeftFoot"),
 }
 out = {}
 takes = {}
@@ -213,6 +236,19 @@ step = flat(t.point("Hips", 95) - t.point("Hips", 82))
 # Stored moving to the left; the game mirrors it for the right.
 out["aerial"] = (*t.cut(82, 100, np.array([-step[2], 0, step[0]])), [], 0)
 print("sidestep hips vs travel", np.degrees(np.arctan2(*forward(t, 85)[[0, 2]]) - np.arctan2(-step[2], step[0])).round())
+# One knee, up and back down: the chamber of a front kick, there and back.
+t = get("135_04")
+up = t.cut(79, 89, flat(t.point("RightFoot", 93) - t.point("Hips", 93)))
+there = tuple(np.concatenate([v, v[-2::-1]]) for v in up)
+out["kneeStrike"] = (*there, [10], 0)
+out["stomp"] = (*there, [19], 0)
+t = get("88_07")
+out["wheel"] = (*t.cut(2, 31, flat(t.point("LeftHand", 1) - t.point("Hips", 1))), [36], 0)
+t = get("18_03")
+out["heave"] = (*t.cut(30, 66, flat(t.point("RightHand", 60) - t.point("Hips", 60))), [], 0)
+t = get("90_08")
+way = flat(t.point("Hips", 60) - t.point("Hips", 47))
+out["sideFlip"] = (*t.cut(43, 68, np.array([-way[2], 0, way[0]])), [], 0)
 t = get("140_08")
 out["getup"] = (*t.cut(90, 172, -flat(t.point("Head", 62) - t.point("Hips", 62))), [60], 0)
 

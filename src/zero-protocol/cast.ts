@@ -9,7 +9,7 @@ import type { EnemyRole } from "./rounds";
    of detail, its skeleton and its two textures. */
 
 export type Role = "hero" | EnemyRole;
-export const ROLES: Role[] = ["hero", "warden", "gunner", "elite", "boss"];
+export const ROLES: Role[] = ["hero", "warden", "striker", "elite", "boss"];
 
 export type BoneName =
   | "hips" | "spine" | "chest" | "neck" | "head"
