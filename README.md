@@ -140,7 +140,8 @@ src/
                 base.css owns the document canvas
   generation/   generate requests, server actions, API mapping, catalog, stores
   zero-protocol/
-                the game: flight, helicopters, city, rooftop, fighters, audio
+                the game: rounds, combat, city, rooftop, cast, audio
+                (scripts/zero-protocol-cast rebuilds the characters)
   openhiggsfield/
                 the studio surface: composer, gallery, viewer, model picker,
                 settings, asset picker, selection bar — and openhiggsfield.css

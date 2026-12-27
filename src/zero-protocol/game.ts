@@ -4,6 +4,8 @@ import type { EffectComposer } from "three/examples/jsm/postprocessing/EffectCom
 import { circleBox, firstHit, GLASS_BREAK_SPEED, ROOF_HALF, segmentBox, STATICS } from "./arena";
 import type { Box, Contact } from "./arena";
 import { Sound } from "./audio";
+import { loadCast } from "./cast";
+import type { Cast, Role } from "./cast";
 import { City, createWeather } from "./city";
 import { Effects, Ribbon } from "./effects";
 import { CLIPS, Fighter } from "./fighter";
@@ -151,7 +153,7 @@ export class Game {
   private readonly lamps: Floodlight[];
   private readonly storm = new THREE.DirectionalLight(0xbfdcff, 0);
   private readonly mobile = matchMedia("(pointer: coarse)").matches;
-  private readonly player = new Fighter("hero", 1.02, this.mobile ? 0.75 : 1);
+  private readonly player: Fighter;
   private readonly enemies: Enemy[] = [];
   private readonly bullets: Bullet[] = [];
   private readonly flare: THREE.Sprite;
@@ -277,7 +279,13 @@ export class Game {
   private nextBolt = 7;
   private gust = 0.3;
 
-  constructor(host: HTMLElement) {
+  /** Fetches the people first, then opens on them. */
+  static async load(host: HTMLElement, source: (role: Role) => Promise<ArrayBuffer>) {
+    return new Game(host, await loadCast(source));
+  }
+
+  private constructor(host: HTMLElement, cast: Cast) {
+    this.player = new Fighter("hero", 1.02, cast.hero);
     this.hud = new Hud(host);
     try {
       this.renderer = new THREE.WebGLRenderer({ canvas: this.hud.canvas, antialias: true, powerPreference: "high-performance" });
@@ -325,7 +333,7 @@ export class Game {
     this.scene.add(this.flare);
     const laserGeometry = new THREE.BoxGeometry(0.018, 0.018, 1).translate(0, 0, 0.5);
     for (const role of POOL) {
-      const body = new Fighter(role, STATS[role].scale, 0.5);
+      const body = new Fighter(role, STATS[role].scale, cast[role], 1);
       if (role === "gunner") body.arm("pistol");
       const mark = glowSprite(dot, 0xff3a20, 0.55);
       mark.material.depthTest = false;
