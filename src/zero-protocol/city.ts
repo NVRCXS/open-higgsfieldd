@@ -48,7 +48,8 @@ const TOWER_FRAGMENT = /* glsl */ `
     if (an.y < 0.5) {
       float u = an.x > 0.5 ? vLocal.z : vLocal.x;
       float width = an.x > 0.5 ? vSize.z : vSize.x;
-      float seed = vTint.a * 91.7 + an.x * 13.0 + step(0.0, vN.x + vN.z) * 5.0;
+      /* Whole steps only: the hash turns the least wobble in a varying into static. */
+      float seed = vTint.a * 91.7 + step(0.5, an.x) * 13.0 + step(0.0, vN.x + vN.z) * 5.0;
       vec2 pitch = mix(vec2(1.7, 3.1), vec2(3.4, 3.3), step(0.6, vTint.a));
       vec2 uv = vec2(u, vLocal.y) / pitch;
       vec2 cell = floor(uv); vec2 f = fract(uv);
