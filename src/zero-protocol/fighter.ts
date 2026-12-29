@@ -113,6 +113,10 @@ export const CLIPS = {
   butterfly: take("butterfly", 0.98, [0.32, 0.5]),
   wheel: take("wheel", 0.86, [0.44]),
   sideFlip: take("sideFlip", 0.62),
+  /* powers */
+  scoop: take("scoop", 0.92, [0.3]),
+  uplift: take("uplift", 1.3, [0.5]),
+  ward: take("ward", 0.95, [0.12]),
   getup: take("getup", 1.15),
   drop: { ...take("leap", 9), hold: true },
   land: take("land", 0.62),
@@ -232,6 +236,19 @@ export class Fighter {
     this.root.name = `character-${role}`;
     this.root.scale.setScalar(scale);
     this.root.add(this.pivot, this.shadow);
+  }
+
+  /** Leaves this very pose behind in somebody else's mesh. */
+  imprint(ghost: THREE.SkinnedMesh) {
+    const { mesh } = this;
+    this.root.updateMatrixWorld(true);
+    mesh.skeleton.update();
+    ghost.geometry = this.model.geometry(2);
+    ghost.skeleton.boneMatrices!.set(mesh.skeleton.boneMatrices!.subarray(0, ghost.skeleton.boneMatrices!.length));
+    ghost.skeleton.boneTexture!.needsUpdate = true;
+    ghost.bindMatrix.copy(mesh.bindMatrix);
+    ghost.bindMatrixInverse.copy(mesh.bindMatrixInverse);
+    ghost.matrixWorld.copy(mesh.matrixWorld);
   }
 
   /** Swaps model detail live; skeleton and animation are untouched. */

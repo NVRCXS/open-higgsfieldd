@@ -217,6 +217,10 @@ STRIKES = {
     "tornado": ("90_07", 163, 197, [176], "LeftFoot"),
     "kickflip": ("85_06", 165, 209, [170, 182], "RightFoot"),
     "butterfly": ("88_04", 150, 181, [160, 165], "LeftFoot"),
+    # powers: a scoop off the floor, both arms heaved overhead, a braced lunge
+    "scoop": ("02_06", 24, 80, [50], "RightHand"),
+    "uplift": ("81_10", 46, 118, [76], "RightHand"),
+    "ward": ("144_26", 22, 62, [43], "RightHand"),
 }
 out = {}
 takes = {}

@@ -29,13 +29,13 @@ export interface Round {
 }
 
 export const LADDER: Round[] = [
-  { enemies: squad(4, 0, 0), title: "Bare hands", gains: "Strike and Heavy strings, Grab, block, dodge and jump." },
-  { enemies: squad(5, 0, 1), title: "Strikers", gains: "Three bells and Doorbreaker. Dodge, then Strike, for Slipstream. Pull away and Strike to make room." },
-  { enemies: squad(6, 0, 2), title: "Counters and signature kicks", gains: "Block just before a hit lands to counter. Cyclone, Low tide, Guillotine, Half moon and Static." },
-  { enemies: squad(7, 0, 3), title: "Launchers and air combat", gains: "Skyhook, Updraft, Riser and Undertow throw them up. Jump and follow." },
-  { enemies: squad(8, 1, 3), title: "Close quarters", gains: "Gavel, Triple time and Clocktower. Over-the-top throws and wall finishers." },
-  { enemies: squad(9, 2, 3), title: "Wall flips and sprint attacks", gains: "Dodge into machinery to flip off it. Sprint for Redline and Comet. Tornado, Wheelhouse and Stampede." },
-  { enemies: squad(9, 4, 3), title: "Hailstorm", gains: "Verdict, Backdraft and Hailstorm, and the crowd finishers." },
+  { enemies: squad(4, 0, 0), title: "Bare hands", gains: "Strike and Heavy strings, Grab, block, dodge and jump. Power sends Fissure along the ground." },
+  { enemies: squad(5, 0, 1), title: "Strikers", gains: "End any string on Strike, then Power, for Eclipse. Dodge, then Strike, for Slipstream." },
+  { enemies: squad(6, 0, 2), title: "Counters and signature kicks", gains: "Block just before a hit lands to counter. End a string on Heavy, then Power, to Detonate." },
+  { enemies: squad(7, 0, 3), title: "Launchers and air combat", gains: "Skyhook, Updraft and Riser throw them up; Power brings a Falling star down. Pull away and Power for Black glass." },
+  { enemies: squad(8, 1, 3), title: "Close quarters", gains: "Push in and Power for Checkmate. Over-the-top throws and wall finishers." },
+  { enemies: squad(9, 2, 3), title: "Wall flips and sprint attacks", gains: "Power twice for Crownfire. Dodge into machinery to flip off it. Sprint for Redline and Comet." },
+  { enemies: squad(9, 4, 3), title: "Dynasty", gains: "Fill the meter, get close, press Power. Verdict, Backdraft and Hailstorm." },
   { enemies: squad(10, 5, 3), title: "Dead time", gains: "Bullet time lasts longer, and a finisher in it runs through five of them. Butterfly and Overturn." },
   { enemies: squad(9, 7, 4), title: "Overdrive", gains: "Fault line. Long combos hit harder and recover faster." },
   { enemies: ["boss"], title: "Zero Protocol", gains: `The last finisher. It only opens on ${BOSS_NAME}.` },

@@ -1,10 +1,10 @@
 /* Black slabs, cut corners, one tall condensed face. The red means danger or
-   "act now" and is used for nothing else. */
+   "act now" and is used for nothing else; sodium gold is power. */
 @font-face { font-family: "Big Shoulders"; src: url("./fonts/big-shoulders.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Barlow Semi Condensed"; src: url("./fonts/barlow-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
 @font-face { font-family: "Barlow Semi Condensed"; src: url("./fonts/barlow-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
 
-.zp { position: fixed; inset: 0; overflow: hidden; --ink: #000; --bone: #f3ede2; --ash: #a9a49b; --steel: #1b1b1c; --red: #ff4a1c; --slow: 0; --hurt: 0;
+.zp { position: fixed; inset: 0; overflow: hidden; --ink: #000; --bone: #f3ede2; --ash: #a9a49b; --steel: #1b1b1c; --red: #ff4a1c; --sodium: #ffb14a; --slow: 0; --hurt: 0;
   --cut: polygon(22% 0, 100% 0, 100% 78%, 78% 100%, 0 100%, 0 22%);
   --display: "Big Shoulders", "Arial Narrow", Arial, sans-serif;
   background: var(--ink); color: var(--bone); font: 500 16px/1.4 "Barlow Semi Condensed", "Arial Narrow", Arial, sans-serif;
@@ -38,7 +38,7 @@
 .zp-meter i { display: block; height: 100%; transform-origin: left; background: var(--bone); transition: transform .12s; }
 .zp-meter.zp-health.low i { background: var(--red); }
 .zp-focus { height: 5px; margin-top: 3px; width: 68%; clip-path: polygon(0 0, 100% 0, calc(100% - 4px) 100%, 0 100%); }
-.zp-focus i { background: var(--ash); }
+.zp-focus i { background: var(--sodium); }
 .zp-wave { display: flex; align-items: baseline; gap: 6px; margin-top: 5px; font-size: 14px; color: var(--bone); text-shadow: 0 1px 3px #000; }
 .zp-wave b { font: 800 30px/1 var(--display); }
 .zp-foe { position: absolute; top: calc(12px + env(safe-area-inset-top)); left: 50%; width: min(320px, 27vw); transform: translateX(-50%); opacity: 0; transition: opacity .15s; }
@@ -100,8 +100,11 @@
 /* These come and go with their use, outside the fixed arc. */
 .zp .zp-pad :is([data-act="finisher"], [data-act="focus"]) { display: none; }
 .zp .zp-pad .on:is([data-act="finisher"], [data-act="focus"]), .zp[data-arranging] .zp-pad button { display: grid; }
-.zp .zp-pad [data-act="focus"] { --d: 54px; --r: 124px; --b: 200px; }
-.zp .zp-pad [data-act="finisher"] { --d: 84px; --r: 216px; --b: 192px; --line: var(--red); --fill: var(--red); color: var(--ink); font-size: 15px; opacity: 1; }
+.zp .zp-pad [data-act="power"] { --d: 66px; --r: 126px; --b: 204px; --line: var(--sodium); color: var(--sodium); }
+.zp .zp-pad [data-act="power"][data-level="0"] { --line: rgba(243, 237, 226, .25); color: var(--ash); }
+.zp .zp-pad [data-act="power"][data-level="2"] { --fill: var(--sodium); color: var(--ink); opacity: 1; }
+.zp .zp-pad [data-act="focus"] { --d: 54px; --r: 298px; --b: 74px; }
+.zp .zp-pad [data-act="finisher"] { --d: 84px; --r: 214px; --b: 190px; --line: var(--red); --fill: var(--red); color: var(--ink); font-size: 15px; opacity: 1; }
 .zp .zp-pad button.down { --fill: var(--bone); color: var(--ink); }
 .zp .zp-pad [data-act="attack"].down { --fill: var(--ash); }
 /* Without touch, the finisher prompt still shows. */

@@ -10,15 +10,17 @@ import { City, createWeather } from "./city";
 import { Effects, Ribbon } from "./effects";
 import { CLIPS, Fighter } from "./fighter";
 import type { ClipName } from "./fighter";
-import { ATTACKS, FINISHERS, PHASE_LINES, repertoire, STATS, THROWS } from "./foes";
+import { ATTACKS, FINISHERS, PHASE_LINES, repertoire, SCENES, STATS, THROWS } from "./foes";
 import type { Attack, AttackName, Beat, FinisherScript } from "./foes";
 import { Hud } from "./hud";
 import { Input } from "./input";
 import type { Action } from "./input";
 import { Floodlight } from "./lamps";
-import { MOVES, nextMove } from "./moves";
+import { COST, MOVES, nextMove, nextPower, POWERS } from "./moves";
 import type { Context, Move, MoveName } from "./moves";
 import { angleTo, clamp01, damp, glowLevel, glowSprite, radialTexture, smooth } from "./parts";
+import { Powers } from "./power";
+import type { Hue } from "./power";
 import { Rooftop } from "./rooftop";
 import type { Prop } from "./rooftop";
 import { BOSS_NAME, bossPhase, can, chooseFinisher, difficulty, GUARDS, LADDER, ROUNDS, together } from "./rounds";
@@ -106,6 +108,26 @@ const HIT = 0xffe2b0;
 const SPARK = 0xffa648;
 const PULSE = 0xffe9cf;
 
+/** A wave on its way across the roof. */
+interface Blast {
+  fx: ReturnType<Powers["wave"]>;
+  hue: Hue;
+  great: boolean;
+  x: number;
+  z: number;
+  dx: number;
+  dz: number;
+  speed: number;
+  left: number;
+  damage: number;
+  /** Yours, or thrown at you. */
+  mine: boolean;
+  /** Everyone it has already been through, and whether you have met it. */
+  through: Set<Enemy>;
+  met: boolean;
+  trail: number;
+}
+
 /** A finisher or a throw in progress. */
 interface Execution {
   script: FinisherScript;
@@ -140,6 +162,16 @@ export class Game {
   private readonly city: City;
   private readonly roof: Rooftop;
   private readonly fx: Effects;
+  private readonly powers: Powers;
+  private readonly blasts: Blast[] = [];
+  /** Seconds of barrier left, of afterimages left, and until the next image. */
+  private warding = 0;
+  private wardShown: THREE.Mesh | null = null;
+  private trailing = 0;
+  private nextGhost = 0;
+  /** How far the world has gone dark behind a great power. */
+  private dim = 0;
+  private dimFor = 0;
   private readonly lamps: Floodlight[];
   private readonly storm = new THREE.DirectionalLight(0xbfdcff, 0);
   private readonly mobile = matchMedia("(pointer: coarse)").matches;
@@ -287,6 +319,7 @@ export class Game {
     this.city = new City(this.weather);
     this.roof = new Rooftop(this.weather, !this.mobile, Math.min(8, r.capabilities.getMaxAnisotropy()));
     this.fx = new Effects(this.weather, this.mobile ? 1700 : 3000);
+    this.powers = new Powers(this.weather, cast.hero.bones.length);
     this.scene.fog = new THREE.FogExp2(this.weather.uFog.value, 0.0075);
 
     /* Bake the skyline once into the environment map that every wet surface
@@ -305,7 +338,7 @@ export class Game {
     rimWarm.position.set(9, 4, 5);
     this.storm.position.set(-20, 60, -40);
     this.scene.add(new THREE.HemisphereLight(0x8494a2, 0x1a1613, 0.95), rimCold, rimWarm, this.storm);
-    this.scene.add(this.city.group, this.roof.group, this.fx.group, this.player.root);
+    this.scene.add(this.city.group, this.roof.group, this.fx.group, this.powers.group, this.player.root);
     const ribbon = Ribbon.material();
     this.ribbons = LIMBS.map(() => new Ribbon(ribbon));
     this.scene.add(...this.ribbons.map((n) => n.mesh));
@@ -526,11 +559,13 @@ export class Game {
     Object.assign(this, {
       hp: 100, focus: 50, bulletTime: false, pvx: 0, pvz: 0, move: null, path: "", pvy: 0, run: 0, rush: 0, sinceDodge: 9, chainTimer: 0, buffered: null, dodge: 0, hurtLock: 0,
       combo: 0, comboTimer: 0, best: 0, hurt: 0, slowFor: 0, hitStop: 0, cine: 0, camTurn: 0, drama: 0, roundGap: 0, waiting: [], nextIn: 0, arrivals: 0, entrance: 0, camYaw: Math.PI, camPitch: 0.2, target: null, locked: null,
-      exec: null, lastFinisher: null, chainFinish: 0, counterFor: 0, blocking: false, falling: false, jumps: 0, airFlip: 0, skid: 0, vault: null, wall: null, wallSpent: null, round,
+      exec: null, lastFinisher: null, warding: 0, trailing: 0, dim: 0, dimFor: 0, chainFinish: 0, counterFor: 0, blocking: false, falling: false, jumps: 0, airFlip: 0, skid: 0, vault: null, wall: null, wallSpent: null, round,
     });
     Object.assign(this.player, { x: PLAYER_START.x, y: 0, z: PLAYER_START.z, yaw: PLAYER_START.yaw, spin: 0, flip: 0, roll: 0, stance: 0 });
     this.player.play(null);
     this.roof.resetGlass();
+    this.blasts.length = 0;
+    this.powers.clear();
     for (const e of this.enemies) this.retire(e);
   }
 
@@ -697,8 +732,10 @@ export class Game {
       const own = e.role === "boss" && e.phase === 3 && this.bulletTime && this.hitStop <= 0 ? Math.max(dt, realDt * 0.55) : dt;
       this.stepEnemy(e, own);
     }
+    this.stepBlasts(dt);
     this.stepProps(dt);
     this.stepWind(dt, realDt);
+    this.stepPowers(dt, realDt);
     if (this.state === "play") this.stepRound(dt, realDt);
 
     this.stepCamera(realDt);
@@ -725,6 +762,7 @@ export class Game {
     hud.update(this.hp, this.focus, this.combo, clamp01(this.comboTimer / COMBO_WINDOW), `${left} left, round ${this.round} of ${ROUNDS}`, clamp01((1 - this.timeScale) * 1.3), this.hurt);
     hud.finishing(!!this.filming);
     this.offer = this.exec || this.entrance > 0 ? null : this.seekFinisher();
+    hud.power(this.focus >= COST.dynasty ? 2 : this.focus >= COST.fissure ? 1 : 0);
     hud.offer({
       finisher: !!this.offer,
       focus: this.bulletTime || this.focus > 60,
@@ -964,7 +1002,7 @@ export class Game {
     for (let action = this.input.next(); action; action = this.input.next()) {
       if (!playing) continue;
       switch (action) {
-        case "attack": case "heavy": case "dodge": case "jump": case "grab":
+        case "attack": case "heavy": case "dodge": case "jump": case "grab": case "power":
           this.buffered = action;
           this.bufferTime = 0.35;
           break;
@@ -1325,6 +1363,7 @@ export class Game {
     if (action === "jump") return this.jump();
     if (action === "grab") return this.grab(wx, wz, wish);
     if (this.chainTimer <= 0) this.path = "";
+    if (action === "power") return this.unloose(wx, wz, wish);
     const aloft = can("airCombo", this.round) ? this.aloft() : null;
     const near = this.pick(0, 0, 3);
     const fallen = near && Math.hypot(near.body.x - p.x, near.body.z - p.z) < 2.2 ? null : this.fallen();
@@ -1338,32 +1377,38 @@ export class Game {
                 : this.run > 0.7 ? "sprint"
                   : away ? "away" : "ground";
     const step = nextMove(this.path, action === "attack" ? "L" : "H", context, this.round);
+    this.path = step.path;
+    this.recent = [...this.recent.slice(-5), step.name];
+    this.counterFor = 0;
     const found: Move = MOVES[step.name];
+    this.swing(found, context === "air" ? aloft : found.floor ? fallen : context === "away" ? near : this.pick(wx, wz, found.range ?? 7), wx, wz, wish);
+    if (this.target) this.provoke(this.target, found, step.name);
+  }
+
+  /** Starts a blow at somebody, or at nobody. */
+  private swing(found: Move, target: Enemy | null, wx: number, wz: number, wish: number) {
+    const p = this.player;
     /* Deal a different capture from last time. */
     const deck = [found.clip, ...(found.also ?? [])];
     const fresh = deck.filter((c) => c.replace("-", "") !== this.lastClip);
     const dealt = (fresh.length ? fresh : deck)[Math.floor(Math.random() * (fresh.length || deck.length))];
     const clip = (this.lastClip = dealt.replace("-", "")) as ClipName;
     const move: Move = { ...found, clip };
-    this.path = step.path;
-    this.recent = [...this.recent.slice(-5), step.name];
-    this.counterFor = 0;
     this.move = move;
     this.moveTime = 0;
     this.moveBase = Math.max(0, p.y);
     this.struck = 0;
-    this.chainTimer = 0.95;
+    this.chainTimer = Math.max(0.95, move.cancel + 0.5);
     this.dodge = 0;
     this.falling = false;
     p.spin = p.flip = p.roll = 0;
     if (p.y < 0) p.y = 0;
-    this.target = context === "air" ? aloft : move.floor ? fallen : context === "away" ? near : this.pick(wx, wz, move.range ?? 7);
-    if (this.target) {
-      p.yaw = Math.atan2(this.target.body.x - p.x, this.target.body.z - p.z);
-      this.provoke(this.target, move, step.name);
-    } else if (wish > 0.1) p.yaw = Math.atan2(wx, wz);
+    this.target = target;
+    if (target) p.yaw = Math.atan2(target.body.x - p.x, target.body.z - p.z);
+    else if (wish > 0.1) p.yaw = Math.atan2(wx, wz);
     if (move.range) {
       this.rush = 1;
+      this.trailing = 0.3;
       this.fx.wind(tmp.set(p.x, p.y + 1, p.z), Math.sin(p.yaw), Math.cos(p.yaw), 7, 6);
     }
     this.run = 0;
@@ -1371,11 +1416,213 @@ export class Game {
     this.sound?.play(move.range || move.flip ? "dodge" : "swing");
   }
 
+  /* ---------- powers ---------- */
+
+  /** The one button: what came before it and where the stick points decide which. */
+  private unloose(wx: number, wz: number, wish: number) {
+    const p = this.player;
+    const aloft = this.aloft();
+    const foe = this.pick(wx, wz, 9);
+    const off = foe && wish > 0.5 ? Math.abs(angleTo(Math.atan2(foe.body.x - p.x, foe.body.z - p.z), Math.atan2(wx, wz))) : null;
+    const rushable = !!foe && foe.body.y < 0.3 && foe.state !== "knocked" && foe.state !== "broken" && foe.state !== "getup";
+    const name = nextPower(this.path, {
+      air: aloft && this.chainTimer > 0 ? "them" : p.y > 0.35 ? "you" : null,
+      push: off === null ? null : off > 2.1 ? "away" : off < 1 ? "toward" : null,
+      near: rushable, focus: this.focus,
+    }, this.round);
+    if (!name) return this.hud.line("Not enough focus", 0.8);
+    this.focus -= COST[name];
+    this.path = `P:${name}`;
+    this.bulletTime = false;
+    this.trailing = 0.7;
+    const at = tmp3.set(p.x, p.y + 1.25, p.z);
+    this.powers.flare(at, name === "dynasty" || name === "crownfire" ? 2.6 : 1, "gold", 0.26);
+    if (name === "checkmate" || name === "dynasty") {
+      if (name === "dynasty") this.blackout();
+      this.perform(SCENES[name], "martial", foe!, null);
+      if (name === "dynasty") this.shot = this.frameShot(this.exec!);
+      this.sound?.play("dodge");
+      return;
+    }
+    if (name === "crownfire") this.blackout();
+    this.swing(POWERS[name], name === "fallingStar" ? aloft : foe, wx, wz, wish);
+    this.hud.move(POWERS[name].name);
+  }
+
+  /** The instant before a great power: everything stops and goes dark but you. */
+  private blackout() {
+    this.dimFor = 0.6;
+    this.slow(0.06, 0.42);
+    this.sound?.play("charge");
+    this.shake = Math.max(this.shake, 0.25);
+    this.buzz(60);
+  }
+
+  /** What a power lets loose as it lands, whoever threw it. */
+  private unleash(cast: NonNullable<Move["cast"]>, body: Fighter, by: Enemy | null, last: boolean) {
+    const hue: Hue = by ? "crimson" : "gold";
+    const { x, y, z, yaw } = body;
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    if (cast === "wave" || cast === "great") {
+      const great = cast === "great";
+      const wave = this.powers.wave(hue, great ? 1.7 : 1.05, great ? 3.1 : 1.35);
+      this.blasts.push({
+        fx: wave, hue, great, x: x + fx * 0.9, z: z + fz * 0.9, dx: fx, dz: fz, speed: great ? 17 : 14.5, left: great ? 30 : 17,
+        damage: by ? STATS[by.role].damage * this.hard.damage * by.attack.damage : great ? 62 : 24, mine: !by, through: new Set(), met: false, trail: 0,
+      });
+      this.powers.flare(tmp3.set(x + fx * 0.8, great ? 1.9 : 0.5, z + fz * 0.8), great ? 3 : 1.6, hue, 0.3);
+      this.powers.light(x + fx, 1, z + fz, hue, great ? 32 : 24);
+      this.fx.crack(x + fx * 0.8, z + fz * 0.8, great ? 2.6 : 1.3);
+      this.shake = Math.max(this.shake, great ? 0.6 : 0.25);
+      this.sound?.play(great ? "blast" : "wave");
+      this.buzz(great ? 70 : 25);
+    } else if (cast === "arc") {
+      this.powers.arc(x + fx * 0.35, y + 1, z + fz * 0.35, yaw, last ? 2.15 : 1.75, hue, last ? 0.32 : -0.22);
+      this.powers.light(x + fx, y + 1.2, z + fz, hue, 40);
+      this.sound?.play("wave");
+    } else if (cast === "burst") {
+      const at = tmp3.set(x + fx * 1.1, 1.25, z + fz * 1.1);
+      this.powers.flare(at, 3.2, hue, 0.34);
+      this.powers.pillar(at.x, at.z, 0.75, hue);
+      this.crater(at.x, at.z, 0.6);
+      this.sound?.play("blast");
+    } else if (cast === "star" && last) {
+      this.powers.pillar(x + fx * 0.5, z + fz * 0.5, 1.5, hue);
+      this.powers.flare(tmp3.set(x + fx * 0.5, 0.6, z + fz * 0.5), 3.4, hue, 0.36);
+      this.sound?.play("blast");
+    } else if (cast === "ward") {
+      this.warding = 1.15;
+      this.wardShown = this.powers.shield(1.15, hue);
+      this.powers.light(x + fx, 1.2, z + fz, hue, 26, 2.4);
+      this.sound?.play("counter");
+    }
+  }
+
+  private stepPowers(dt: number, realDt: number) {
+    const p = this.player;
+    this.warding = Math.max(0, this.warding - dt);
+    if (this.wardShown && this.warding > 0) {
+      this.wardShown.position.set(p.x, p.y, p.z);
+      this.wardShown.rotation.y = p.yaw;
+    } else this.wardShown = null;
+    this.trailing = Math.max(0, this.trailing - dt);
+    this.nextGhost -= dt;
+    if (this.trailing > 0 && this.nextGhost <= 0 && !this.calm) {
+      this.nextGhost = 0.055;
+      this.powers.ghost(p, "gold");
+    }
+    this.dimFor = Math.max(0, this.dimFor - realDt);
+    this.dim += ((this.dimFor > 0 ? 1 : 0) - this.dim) * damp(this.dimFor > 0 ? 16 : 5, realDt);
+    this.renderer.toneMappingExposure = 1.15 * (1 - this.dim * 0.62);
+    this.powers.step(dt);
+  }
+
+  private stepBlasts(dt: number) {
+    const p = this.player;
+    for (let i = this.blasts.length - 1; i >= 0; i--) {
+      const b = this.blasts[i];
+      const step = Math.min(b.left, b.speed * dt);
+      b.x += b.dx * step;
+      b.z += b.dz * step;
+      b.left -= step;
+      const { mesh } = b.fx;
+      mesh.position.set(b.x, 0, b.z);
+      mesh.rotation.y = Math.atan2(b.dx, b.dz);
+      this.powers.light(b.x, b.great ? 1.6 : 0.6, b.z, b.hue, b.great ? 26 : 18, 9);
+      b.trail -= step;
+      if (b.trail <= 0) {
+        b.trail = b.great ? 1.6 : 1.9;
+        this.fx.crack(b.x, b.z, b.great ? 2.4 : 1.2);
+        this.fx.debris(b.x, b.z, b.great ? 9 : 4, b.great ? 3.6 : 2.4);
+        this.fx.burst(tmp.set(b.x, 0.1, b.z), b.great ? 12 : 6, 3.6, SPRAY, 0.03);
+      }
+      const r = b.great ? 1.75 : 1.1;
+      const solid = Math.max(Math.abs(b.x), Math.abs(b.z)) > ROOF_HALF - 0.4 || STATICS.some((o) => o.h > 0.7 && circleBox(b.x, b.z, 0.25, o));
+      if (solid || b.left <= 0) {
+        if (solid) {
+          this.powers.pillar(b.x, b.z, b.great ? 1.3 : 0.6, b.hue);
+          this.crater(b.x, b.z, b.great ? 1 : 0.3);
+        }
+        b.fx.end();
+        this.blasts.splice(i, 1);
+        continue;
+      }
+      this.roof.panels.forEach((g, n) => {
+        if (!g.broken && circleBox(b.x, b.z, r * 0.7, g)) this.breakGlass(n, b.dx * 9, b.dz * 9);
+      });
+      for (const prop of this.roof.props) {
+        if (prop.y < -1 || Math.hypot(prop.x - b.x, prop.z - b.z) > r * 0.8 + prop.r) continue;
+        if (prop.kind === "barrel") this.explode(prop);
+        else this.shove(prop, (b.dx * 9) / prop.mass, (b.dz * 9) / prop.mass);
+      }
+      if (b.mine) this.blastFoes(b, r);
+      else if (!b.met && Math.hypot(p.x - b.x, p.z - b.z) < r + 0.3) {
+        b.met = true;
+        if (this.warding > 0 && Math.abs(angleTo(p.yaw, Math.atan2(-b.dx, -b.dz))) < 1.5) {
+          this.turn(b);
+          this.slow(0.2, 0.35);
+          this.focus = Math.min(100, this.focus + 25);
+          this.hud.line("Turned back", 1);
+        } else this.damagePlayer(b.damage, p.x - b.dx, p.z - b.dz, { low: !b.great, heavy: true });
+      }
+    }
+  }
+
+  private blastFoes(b: Blast, r: number) {
+    for (const e of this.enemies) {
+      if (b.through.has(e) || !this.hittable(e) || e.state === "drop") continue;
+      const d = Math.hypot(e.body.x - b.x, e.body.z - b.z);
+      if (e.role === "boss" && d < 3.6 && !b.met) {
+        /* He has a barrier of his own, and likes to use it. */
+        b.met = true;
+        if ((e.state === "move" || e.state === "recover") && Math.random() < 0.3 + e.phase * 0.12) {
+          b.through.add(e);
+          e.state = "recover";
+          e.t = -0.4;
+          e.body.yaw = Math.atan2(-b.dx, -b.dz);
+          e.body.play("ward");
+          const shown = this.powers.shield(0.8, "crimson");
+          shown.position.set(e.body.x, 0, e.body.z);
+          shown.rotation.y = e.body.yaw;
+          this.turn(b);
+          return;
+        }
+      }
+      if (d > r + 0.35) continue;
+      b.through.add(e);
+      /* Nobody blocks the great one. */
+      if (b.great && e.state === "block") e.state = "stagger";
+      this.hitEnemy(e, { clip: "scoop", hits: [0], cancel: 0, damage: b.damage, knock: b.great ? 15 : 7, lift: b.great ? 5.4 : 3.6, reach: r, heavy: true });
+    }
+  }
+
+  /** Sends a wave back where it came from, faster and in new colours. */
+  private turn(b: Blast) {
+    b.dx = -b.dx;
+    b.dz = -b.dz;
+    b.speed = Math.min(30, b.speed * 1.2);
+    b.damage *= 1.25;
+    b.left = b.great ? 30 : 20;
+    b.mine = !b.mine;
+    b.met = false;
+    b.through.clear();
+    b.hue = b.mine ? "gold" : "crimson";
+    b.fx.recolour(b.hue);
+    this.powers.flare(tmp3.set(b.x, 1.2, b.z), 2.8, b.hue, 0.34);
+    this.sound?.play("counter");
+    this.hitStop = Math.max(this.hitStop, 0.08);
+    this.shake = Math.max(this.shake, 0.35);
+  }
+
   private stepMove(move: Move, dt: number) {
     const p = this.player;
     const t = this.moveTime;
     let v = 0;
-    if (t < move.hits[0]) {
+    if (move.still) {
+      const foe = this.target;
+      if (foe && t < move.hits[0]) p.yaw += angleTo(p.yaw, Math.atan2(foe.body.x - p.x, foe.body.z - p.z)) * damp(18, dt);
+    } else if (t < move.hits[0]) {
       /* Close the gap so the blow lands exactly at reach. */
       if (this.target) {
         const dx = this.target.body.x - p.x;
@@ -1424,6 +1671,8 @@ export class Game {
       const d = Math.hypot(dx, dz);
       return d < move.reach + extra && (wide || d < 0.5 || (dx * fx + dz * fz) / d > 0.35);
     };
+    if (move.cast && (last || move.cast === "arc")) this.unleash(move.cast, p, null, last);
+    else if (move.wide && move.heavy) this.powers.arc(p.x, p.y + 0.95, p.z, p.yaw, move.reach * 0.62, "gold", Math.PI / 2 + (Math.random() - 0.5) * 0.5, 0.5);
     let landed = 0;
     for (const e of this.enemies) {
       if (move.floor && e.state === "down" && inArc(e.body.x, e.body.z, 0.4)) {
@@ -1566,7 +1815,7 @@ export class Game {
     this.harm(e, damage);
     b.flash = 1;
     this.impact(at, move.heavy ? SPARK : HIT, move.heavy ? 22 : 11);
-    this.fx.ring(at, move.heavy ? 0.85 : 0.5, move.heavy ? 0xffd09a : 0xfff3e2, 0.22, this.camera);
+    this.powers.flare(at, move.heavy ? 1.15 : 0.62, "gold", move.heavy ? 0.26 : 0.18);
     this.sound?.play(move.heavy ? "heavy" : "hit");
     this.hitStop = Math.max(this.hitStop, move.heavy ? 0.075 : 0.035);
     this.shake = Math.max(this.shake, move.heavy ? 0.28 : 0.1);
@@ -1722,6 +1971,16 @@ export class Game {
   private damagePlayer(amount: number, fromX: number, fromZ: number, how: { by?: Enemy; low?: boolean; heavy?: boolean } = {}) {
     if (this.state !== "play" || this.exec || this.entrance > 0 || this.vault) return;
     const p = this.player;
+    if (this.warding > 0 && how.by && Math.abs(angleTo(p.yaw, Math.atan2(fromX - p.x, fromZ - p.z))) < 1.7) {
+      const e = how.by;
+      this.powers.flare(tmp3.set((p.x + e.body.x) / 2, 1.3, (p.z + e.body.z) / 2), 2.2, "gold", 0.3);
+      this.focus = Math.min(100, this.focus + 12);
+      this.sound?.play("counter");
+      this.shake = Math.max(this.shake, 0.25);
+      if (e.role === "boss") this.reel(e, (e.body.x - p.x) * 5, (e.body.z - p.z) * 5);
+      else this.knock(e, (e.body.x - p.x) * 6, 4, (e.body.z - p.z) * 6);
+      return;
+    }
     /* A jump clears sweeps and shockwaves, and most fists. */
     if (this.dodge <= 0 && p.y > (how.low ? 0.25 : 0.9)) return;
     if (this.dodge > 0.06) {
@@ -1912,7 +2171,7 @@ export class Game {
     this.exec = { script, kind, foe, t: 0, beat: 0, gap: script.gap || Math.hypot(dx, dz), yaw, from: yaw, turn, queue };
     this.lastScript = script.name;
     this.cineReach = script.reach;
-    this.hud.move(script.name, !script.grab);
+    this.hud.move(script.name, !script.grab || script.grand);
   }
 
   private hold(foe: Enemy) {
@@ -1924,7 +2183,7 @@ export class Game {
 
   /** Throws stay in the ordinary view; finishers take it over. */
   private get filming() {
-    return this.exec && !this.exec.script.grab ? this.exec : null;
+    return this.exec && (!this.exec.script.grab || this.exec.script.grand) ? this.exec : null;
   }
 
   /** Whoever is lying close enough to stamp on. */
@@ -2006,7 +2265,8 @@ export class Game {
     const { script, foe } = x;
     x.t += dt;
     const during = (span: [number, number, number] | undefined) => (span ? clamp01((x.t - span[0]) / (span[1] - span[0])) : 0);
-    const { rise, swing, over } = script;
+    const { rise, swing, over, drive } = script;
+    if (script.grab && !swing && !over) this.trailing = Math.max(this.trailing, 0.1);
     const swung = during(swing && [...swing, 1]);
     const carried = during(over && [over[0], over[1], 1]);
     if (swing && x.t > swing[0]) {
@@ -2019,6 +2279,28 @@ export class Game {
         foe.body.z = p.z + Math.cos(x.yaw) * (x.gap + swung * 0.45);
         foe.body.y = Math.sin(Math.min(1, swung * 3) * Math.PI * 0.5) * 0.4;
         this.bowl(foe, x.yaw);
+      }
+    } else if (drive && x.t > drive[0] && x.t < drive[1] && foe.state === "held") {
+      /* Palm to the chest and straight on, until something stops them. */
+      const v = 21 * dt;
+      const fx = Math.sin(x.yaw);
+      const fz = Math.cos(x.yaw);
+      p.x += fx * v;
+      p.z += fz * v;
+      foe.body.x = p.x + fx * x.gap;
+      foe.body.z = p.z + fz * x.gap;
+      foe.body.y = 0.12;
+      this.rush = 1;
+      this.bowl(foe, x.yaw);
+      this.fx.burst(tmp.set(p.x, 0.08, p.z), 3, 3, SPRAY, 0.03);
+      this.powers.light(foe.body.x, 1.2, foe.body.z, "gold", 30, 9);
+      const pane = this.roof.panels.findIndex((g) => !g.broken && circleBox(foe.body.x, foe.body.z, 0.5, g));
+      if (pane >= 0) this.breakGlass(pane, fx * 9, fz * 9);
+      if (Math.max(Math.abs(foe.body.x), Math.abs(foe.body.z)) > ROOF_HALF - 1 || STATICS.some((o) => o.h > 0.7 && circleBox(foe.body.x, foe.body.z, 0.45, o))) {
+        /* Stopped dead: they take the wall as well as the blow. */
+        x.t = drive[1];
+        this.harm(foe, 14);
+        this.crater(foe.body.x, foe.body.z, 0.8);
       }
     } else if (over && x.t > over[0] - 0.2) {
       if (over[2] > 0) x.yaw = x.from + Math.PI;
@@ -2051,6 +2333,7 @@ export class Game {
     while (x.beat < script.beats.length && x.t >= script.beats[x.beat].t) this.playBeat(x, script.beats[x.beat++]);
     if (x.t < script.length) return;
     if (foe.state === "held") this.release(x, [6, 3]);
+    for (const e of this.enemies) if (e.state === "held") this.reel(e, 0, 0);
     this.exec = null;
     p.y = p.spin = p.flip = 0;
     this.pvx = this.pvz = this.pvy = 0;
@@ -2097,7 +2380,7 @@ export class Game {
       b.flash = 1;
       this.credit(1, 1);
       this.impact(at, big ? SPARK : HIT, big ? 30 : 13);
-      this.fx.ring(at, big ? 1.6 : 0.7, big ? 0xffd09a : 0xfff3e2, big ? 0.4 : 0.25, this.camera);
+      this.powers.flare(at, big ? 2 : 0.8, "gold", big ? 0.34 : 0.2);
       this.sound?.play(big ? "heavy" : "hit");
       this.hitStop = big ? 0.1 : 0.045;
       this.shake = Math.max(this.shake, big ? 0.45 : 0.16);
@@ -2107,8 +2390,16 @@ export class Game {
       if (x.script.everyone) {
         this.harm(foe, 110);
         if (foe.role !== "boss" && foe.hp <= 0) this.knock(foe, Math.sin(p.yaw) * 9, 3.6, Math.cos(p.yaw) * 9);
-        else if (foe.role !== "boss") this.reel(foe, Math.sin(p.yaw) * 4, Math.cos(p.yaw) * 4);
+        /* The boss too: whoever is passed over must be let go, or he hangs there for good. */
+        else if (foe.state === "held") this.reel(foe, Math.sin(p.yaw) * 4, Math.cos(p.yaw) * 4);
       }
+    }
+    if (beat.power === "arc") this.unleash("arc", p, null, beat.hit === 2);
+    else if (beat.power) {
+      this.powers.pillar(b.x, b.z, x.script.grand ? 2 : 1.2, "gold");
+      this.powers.flare(tmp3.set(b.x, 1.2, b.z), x.script.grand ? 4.4 : 3, "gold", 0.4);
+      this.crater(b.x, b.z, x.script.grand ? 1.7 : 1);
+      this.sound?.play("blast");
     }
     if (beat.blast && (p.playing("slam") || p.playing("pound"))) this.crater(p.x + Math.sin(p.yaw) * 0.45, p.z + Math.cos(p.yaw) * 0.45, beat.blast > 5 ? 1.6 : 1);
     if (beat.blast) this.blast(beat.blast, foe, !!beat.launch);
@@ -2468,6 +2759,7 @@ export class Game {
         this.crater(b.x + Math.sin(b.yaw) * 0.45, b.z + Math.cos(b.yaw) * 0.45, 1.4);
       }
       const damage = STATS[e.role].damage * this.hard.damage * a.damage;
+      if (a.cast) this.unleash(a.cast, b, e, e.thrown === a.hits.length);
       if (dist < a.reach * b.scale) this.damagePlayer(damage, b.x, b.z, { by: e, low: a.low, heavy: a.heavy });
       /* A counter may just have ended this. */
       if (e.state !== "attack") return;
@@ -2747,4 +3039,5 @@ export class Game {
 
 const tmp = new THREE.Vector3();
 const tmp2 = new THREE.Vector3();
+const tmp3 = new THREE.Vector3();
 const lookAt = new THREE.Vector3();

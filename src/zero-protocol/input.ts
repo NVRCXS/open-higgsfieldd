@@ -2,14 +2,14 @@ import type { Hud } from "./hud";
 import type { Settings } from "./settings";
 
 export type Action =
-  | "attack" | "heavy" | "jump" | "dodge" | "block" | "grab" | "lock" | "focus" | "finisher"
+  | "attack" | "heavy" | "jump" | "dodge" | "block" | "grab" | "power" | "lock" | "focus" | "finisher"
   | "sprint" | "next" | "previous";
 
 /** Actions that matter for as long as they are down. */
 const HELD = new Set<Action>(["block", "sprint"]);
 const STICK_RADIUS = 52;
 /** Standard gamepad mapping, by button index. */
-const PAD: (Action | null)[] = ["jump", "dodge", "attack", "heavy", "block", "finisher", "lock", "grab", null, null, "sprint", "focus", null, null, "previous", "next"];
+const PAD: (Action | null)[] = ["jump", "dodge", "attack", "heavy", "block", "finisher", "grab", "power", null, null, "sprint", "focus", "lock", null, "previous", "next"];
 
 /** Keyboard, mouse, touch and gamepad reduced to one move vector, a look delta,
     a queue of presses and a set of held actions. */

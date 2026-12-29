@@ -56,7 +56,7 @@ ZP_GET("hero");ZP_GET("motion");`;
 
 const page = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Zero Protocol</title>
-<meta name="claude:search" content="Zero Protocol is a playable 3D rooftop fighting game for phones and desktop. Kade Arden fights ten rounds of armoured wardens, strikers and the boss Director Voss with motion-captured martial arts, combos, throws, wall runs, slow motion and cinematic finishers. Touch, keyboard, mouse and gamepad controls.">
+<meta name="claude:search" content="Zero Protocol is a playable 3D rooftop fighting game for phones and desktop. Kade Arden fights ten rounds of armoured wardens, strikers and the boss Director Voss with motion-captured martial arts, energy powers, combos, throws, wall runs, slow motion and cinematic finishers. Touch, keyboard, mouse and gamepad controls.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 ${site ? '<link rel="preload" href="game.js" as="script">' : ""}
 <style>html,body{margin:0;background:#000;color:#f3ede2;overscroll-behavior:none}

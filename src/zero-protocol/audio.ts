@@ -114,7 +114,7 @@ export class Sound {
     s.stop(t + length);
   }
 
-  play(name: "swing" | "hit" | "heavy" | "clang" | "glass" | "dodge" | "slow" | "land" | "hurt" | "finisher" | "block" | "counter" | "jump" | "unlock") {
+  play(name: "swing" | "hit" | "heavy" | "clang" | "glass" | "dodge" | "slow" | "land" | "hurt" | "finisher" | "block" | "counter" | "jump" | "unlock" | "wave" | "charge" | "blast") {
     if (this.ctx.state !== "running") return;
     const t = this.ctx.currentTime;
     switch (name) {
@@ -128,6 +128,9 @@ export class Sound {
       case "jump": return this.hiss(t, 420, 0.2, 0.25, "bandpass", 1300);
       case "unlock": for (const [i, f] of [196, 294, 440].entries()) this.tone(t + i * 0.09, f, 0, 0.5, 0.14, "triangle"); return;
       case "dodge": this.hiss(t, 260, 0.5, 0.5, "bandpass", 1900); return this.hiss(t + 0.05, 2600, 0.34, 0.14, "bandpass", 700);
+      case "wave": this.hiss(t, 180, 0.7, 0.8, "bandpass", 1500); this.tone(t, 62, 120, 0.5, 0.6); return this.hiss(t, 5200, 0.25, 0.12, "highpass");
+      case "charge": this.tone(t, 60, 420, 0.5, 0.3, "sawtooth", 1400); this.tone(t, 90, 640, 0.5, 0.18, "square", 2200); return this.hiss(t, 300, 0.55, 0.35, "bandpass", 5200);
+      case "blast": this.hiss(t, 3600, 0.75, 0.95, "lowpass", 90); this.tone(t, 130, 24, 0.9, 1); return this.tone(t + 0.03, 900, 90, 0.3, 0.16, "sawtooth", 3000);
       case "slow": return this.tone(t, 320, 40, 0.8, 0.35);
       case "land": return this.tone(t, 110, 34, 0.25, 0.7);
       case "hurt": this.tone(t, 120, 50, 0.2, 0.6); return this.hiss(t, 500, 0.12, 0.5, "lowpass");

@@ -42,7 +42,7 @@ export interface Settings {
 
 export const DEFAULT_KEYS: Record<string, Action> = {
   Mouse0: "attack", KeyJ: "attack", Mouse2: "heavy", KeyK: "heavy", Space: "jump", KeyQ: "dodge", KeyG: "block",
-  KeyF: "finisher", KeyC: "focus", KeyE: "grab", KeyV: "grab", Mouse1: "grab", KeyX: "lock", ShiftLeft: "sprint",
+  KeyF: "finisher", KeyC: "focus", KeyE: "grab", KeyV: "grab", Mouse1: "grab", KeyX: "lock", KeyR: "power", ShiftLeft: "sprint",
 };
 
 export const DEFAULTS: Settings = {

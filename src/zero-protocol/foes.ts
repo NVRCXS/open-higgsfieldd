@@ -47,6 +47,8 @@ export interface Attack {
   spin?: number;
   leap?: number;
   shock?: number;
+  /** What it lets loose as it lands. */
+  cast?: "wave" | "great" | "arc";
   /** May follow straight on if you are still there. */
   then?: AttackName;
 }
@@ -69,15 +71,18 @@ export const ATTACKS = {
   palms: { clip: "palms", hits: [0.26], windup: 1.1, damage: 1.5, reach: 2.4, lunge: 6, from: 0, to: 2.2, heavy: true },
   flurry: { clip: "flurry", also: ["threes"], hits: [0.14, 0.32, 0.5], windup: 0.75, damage: 0.45, reach: 2.2, lunge: 6, from: 0, to: 2.2, then: "elbow" },
   quake: { clip: "pound", hits: [0.6], windup: 1.2, damage: 1.5, reach: 6.2, lunge: 3, from: 0, to: 6, leap: 1.7, low: true, shock: 6.2, heavy: true },
+  fissure: { clip: "scoop", hits: [0.3], windup: 0.95, damage: 1, reach: 0, lunge: 0, from: 3, to: 17, cast: "wave" },
+  crownfire: { clip: "uplift", hits: [0.5], windup: 1.35, damage: 2, reach: 0, lunge: 0, from: 4.5, to: 22, cast: "great" },
+  eclipse: { clip: "highKick", hits: [0.24, 0.42], windup: 0.95, damage: 1, reach: 2.8, lunge: 5, from: 0, to: 2.8, leap: 1.5, spin: -1, heavy: true, cast: "arc" },
 } satisfies Record<string, Attack>;
-export type AttackName = "jab" | "cross" | "hook" | "elbow" | "bodyShots" | "kick" | "lowKick" | "crescent" | "tornado" | "sweep" | "hammer" | "dash" | "leap" | "spin" | "palms" | "flurry" | "quake";
+export type AttackName = "jab" | "cross" | "hook" | "elbow" | "bodyShots" | "kick" | "lowKick" | "crescent" | "tornado" | "sweep" | "hammer" | "dash" | "leap" | "spin" | "palms" | "flurry" | "quake" | "fissure" | "crownfire" | "eclipse";
 
 /** Later rounds and boss phases draw from longer lists. */
 export function repertoire(role: EnemyRole, round: number, phase: number): AttackName[] {
   if (role === "boss") {
-    if (phase === 1) return ["flurry", "cross", "hook", "kick", "palms", "dash"];
-    if (phase === 2) return ["flurry", "elbow", "crescent", "spin", "dash", "leap", "palms", "bodyShots"];
-    return ["flurry", "spin", "tornado", "dash", "leap", "quake", "sweep", "palms"];
+    if (phase === 1) return ["flurry", "cross", "hook", "kick", "palms", "dash", "fissure", "fissure"];
+    if (phase === 2) return ["fissure", "eclipse", "flurry", "elbow", "crescent", "spin", "dash", "leap", "palms", "bodyShots"];
+    return ["crownfire", "fissure", "eclipse", "flurry", "spin", "tornado", "dash", "leap", "quake", "sweep", "palms"];
   }
   if (role === "striker") {
     const feet: AttackName[] = ["lowKick", "kick", "jab"];
@@ -106,6 +111,8 @@ export interface Beat {
   next?: boolean;
   /** Metres per second along your facing, and up. Ends their part. */
   launch?: [number, number];
+  /** Light let loose on this beat. */
+  power?: "arc" | "pillar" | "burst";
   /** Throws back everyone within this distance. */
   blast?: number;
 }
@@ -125,6 +132,10 @@ export interface FinisherScript {
   everyone?: boolean;
   /** A throw: quick, in the ordinary view, and they may get up again. Its damage. */
   grab?: number;
+  /** Filmed like a finisher though they may survive it. */
+  grand?: boolean;
+  /** Runs them backwards between these times, or until something solid is in the way. */
+  drive?: [from: number, to: number];
   /** Hauled round in a circle between these times, then let go. */
   swing?: [from: number, to: number];
   /** Carried over the top between these times: -1 to behind, 1 to in front once you have turned your back. */
@@ -208,6 +219,19 @@ export const THROWS: Record<"knees" | "hammer" | "shoulder" | "suplex", Finisher
   ] },
   suplex: { name: "Skyline drop", length: 1.4, gap: 0.6, reach: 3, grab: 36, over: [0.26, 0.74, -1], beats: [
     { t: 0.04, clip: "backflip", foe: "airborne" }, { t: 0.72, launch: [-2.5, -14] },
+  ] },
+};
+
+/** The two powers that are scenes rather than single blows. */
+export const SCENES: Record<"checkmate" | "dynasty", FinisherScript> = {
+  checkmate: { name: "Checkmate", length: 1.75, gap: 0.86, reach: 3.6, grab: 30, drive: [0.3, 1.1], beats: [
+    { t: 0, clip: "dash" }, { t: 0.18, hit: 1, foe: "dazed" }, { t: 0.28, clip: "ward" }, { t: 1.1, clip: "palms" }, { t: 1.24, hit: 2, power: "pillar", launch: [-3, 7], blast: 2.6 },
+  ] },
+  dynasty: { name: "Dynasty", length: 4.3, gap: 0.95, reach: 3.7, grab: 115, grand: true, spin: [2.96, 3.42, -1], beats: [
+    { t: 0, clip: "elbow", foe: "staggerA" }, { t: 0.16, hit: 1, foe: "staggerA" }, { t: 0.3, clip: "hookL" }, { t: 0.46, hit: 1, foe: "staggerB" }, { t: 0.58, clip: "hookR" }, { t: 0.74, hit: 1, foe: "staggerA" },
+    { t: 0.86, clip: "liver" }, { t: 1.02, hit: 1, foe: "staggerB" }, { t: 1.14, clip: "crescent" }, { t: 1.4, hit: 1, foe: "staggerA", power: "arc" }, { t: 1.54, clip: "uppercut" }, { t: 1.72, hit: 1, foe: "staggerA" },
+    { t: 1.86, clip: "chain" }, { t: 1.96, hit: 1, foe: "staggerB" }, { t: 2.08, hit: 1, foe: "staggerA" }, { t: 2.2, hit: 1, foe: "staggerB" }, { t: 2.32, hit: 1, foe: "staggerA" }, { t: 2.42, clip: "tornado" }, { t: 2.78, hit: 1, foe: "staggerB", power: "arc" },
+    { t: 2.96, clip: "highKick" }, { t: 3.2, hit: 2, power: "arc" }, { t: 3.22, power: "pillar", launch: [2, 11], blast: 4.6 },
   ] },
 };
 

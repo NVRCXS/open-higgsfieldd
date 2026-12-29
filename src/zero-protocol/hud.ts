@@ -1,5 +1,5 @@
 import type { Action } from "./input";
-import { COMBO_LIST, unlocked } from "./moves";
+import { COMBO_LIST, COST, POWER_LIST, POWER_SINCE, ROUTES, unlocked } from "./moves";
 import { LADDER, MOVE_SINCE } from "./rounds";
 import { DEFAULT_KEYS } from "./settings";
 import type { Settings } from "./settings";
@@ -15,6 +15,7 @@ const PAD: [Action, string, string][] = [
   ["heavy", "Heavy", "M12 3v10M6.5 8.5 12 14l5.5-5.5M4 20h4l1.5-2.5M20 20h-4l-1.5-2.5"],
   ["dodge", "Dodge", "M12 5l-7 7 7 7M20 5l-7 7 7 7"],
   ["jump", "Jump", "M5 12l7-7 7 7M5 19l7-7 7 7"],
+  ["power", "Power", "M12 2c1 4-4 5-4 9 0 1 .5 2 1.2 2.5C9 11 11 10 12 7.5c1 3.5 4.5 5 4.5 9A4.5 4.5 0 0 1 12 21a4.5 4.5 0 0 1-4.5-4.5"],
   ["grab", "Grab", "M6 13V7M9.5 11V4.5M13 11V4.5M16.5 12V6.5M6 13c0 5 2 7.5 6 7.5s6.5-2 6.5-7l2-4"],
   ["block", "Block", "M12 3l8 3v6.5L12 21l-8-8.5V6z"],
   ["focus", "Slow", "M5 3h14M5 21h14M7 3v4l10 10v4M17 3v4L7 17v4"],
@@ -32,7 +33,7 @@ const TEMPLATE = `
   ${"<div class=\"zp-threat\" aria-hidden=\"true\"></div>".repeat(4)}
   <div class="zp-vitals">
     <div class="zp-meter zp-health" role="meter" aria-label="Health" aria-valuemin="0" aria-valuemax="100"><i></i></div>
-    <div class="zp-meter zp-focus" role="meter" aria-label="Bullet time" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+    <div class="zp-meter zp-focus" role="meter" aria-label="Focus" aria-valuemin="0" aria-valuemax="100"><i></i></div>
     <div class="zp-wave"><b></b><span></span></div>
   </div>
   <div class="zp-foe"><span></span><div class="zp-meter" role="meter" aria-label="Enemy health" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>
@@ -72,7 +73,7 @@ const MOVEMENT: [string, string][] = [
 ];
 
 const KEY_LABELS: [Action, string][] = [
-  ["attack", "Strike"], ["heavy", "Heavy"], ["grab", "Grab and throw"], ["block", "Block and counter"], ["dodge", "Dodge"], ["jump", "Jump"],
+  ["attack", "Strike"], ["heavy", "Heavy"], ["grab", "Grab and throw"], ["power", "Power"], ["block", "Block and counter"], ["dodge", "Dodge"], ["jump", "Jump"],
   ["sprint", "Sprint"], ["lock", "Lock on, next target"], ["focus", "Bullet time"], ["finisher", "Finisher"],
 ];
 const keyName = (code: string) =>
@@ -164,20 +165,22 @@ export class Hud {
   }
 
   combos(round: number) {
-    this.menu("Combo guide", "L is Strike, H is Heavy.", [{ ui: "back", label: "Back" }]);
+    this.menu("Combo guide", "L is Strike, H is Heavy, P is Power.", [{ ui: "back", label: "Back" }]);
     const list = document.createElement("dl");
     list.className = "zp-list";
-    for (const [name, how, move] of COMBO_LIST) {
+    const add = (to: HTMLElement, name: string, how: string, since: number) => {
       const row = document.createElement("div");
-      const open = unlocked(move, round);
-      row.classList.toggle("locked", !open);
-      const dt = document.createElement("dt");
-      const dd = document.createElement("dd");
-      dt.textContent = name;
-      dd.textContent = open ? how : `Round ${MOVE_SINCE[move]}`;
-      row.append(dt, dd);
-      list.append(row);
-    }
+      row.classList.toggle("locked", since > round);
+      row.append(Object.assign(document.createElement("dt"), { textContent: name }), Object.assign(document.createElement("dd"), { textContent: since > round ? `Round ${since}` : how }));
+      to.append(row);
+    };
+    for (const [name, how, move] of COMBO_LIST) add(list, name, how, unlocked(move, round) ? 0 : MOVE_SINCE[move]!);
+    const powers = document.createElement("dl");
+    powers.className = "zp-list";
+    for (const [name, how, power] of POWER_LIST) add(powers, name, `${how}. ${COST[power]} focus`, POWER_SINCE[power]);
+    const routes = document.createElement("dl");
+    routes.className = "zp-list";
+    for (const [name, how, power] of ROUTES) add(routes, name, how, POWER_SINCE[power]);
     const more = document.createElement("p");
     more.textContent = "Finish appears when an enemy is stunned or nearly beaten, and after every ten hits in a row. Which finisher you get depends on what is behind them, whether they are in the air and how many are around you.";
     const moves = document.createElement("dl");
@@ -188,7 +191,7 @@ export class Hud {
       moves.append(row);
     }
     const head = (text: string) => Object.assign(document.createElement("h2"), { textContent: text });
-    this.el.page.replaceChildren(head("Strings"), list, head("Throws"), Object.assign(document.createElement("p"), { textContent: "Grab someone close. Push forward for Hammer throw, which lets go the way you push. Pull back for a throw over the top. Leave the stick alone and they take turns. Elites have to be worn down first." }), head("Movement"), moves, head("Finishers"), more);
+    this.el.page.replaceChildren(head("Powers"), powers, head("Routes"), routes, head("Strings"), list, head("Throws"), Object.assign(document.createElement("p"), { textContent: "Grab someone close. Push forward for Hammer throw, which lets go the way you push. Pull back for a throw over the top. Leave the stick alone and they take turns. Elites have to be worn down first." }), head("Movement"), moves, head("Finishers"), more);
   }
 
   /** Rebinding: choose an action, then press the key it should use. */
@@ -396,6 +399,11 @@ export class Hud {
   }
 
   /** Shows only the buttons that would do something now. */
+  /** Lights the Power button: ready, or brimming with a full meter. */
+  power(level: 0 | 1 | 2) {
+    if (this.changed("power", String(level))) this.find(".zp-pad [data-act=power]").dataset.level = String(level);
+  }
+
   offer(which: Partial<Record<"finisher" | "focus", boolean>>) {
     for (const [act, on] of Object.entries(which)) {
       if (this.changed(`offer-${act}`, String(on))) this.find(`.zp-pad [data-act=${act}]`).classList.toggle("on", on);

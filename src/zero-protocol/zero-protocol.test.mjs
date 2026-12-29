@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { circleBox, createPanels, firstHit, segmentBox, STATICS } from "./arena.ts";
-import { COMBO_LIST, MOVES, nextMove } from "./moves.ts";
+import { COMBO_LIST, COST, MOVES, nextMove, nextPower, POWER_LIST, POWER_SINCE, POWERS } from "./moves.ts";
 import { expand, open, squeeze } from "./squeeze.ts";
 import { bossPhase, chooseFinisher, difficulty, LADDER, MOVE_SINCE } from "./rounds.ts";
 
@@ -151,7 +151,8 @@ test("every captured move has its take, with a frame for each blow", async () =>
   /* Every capture a move may be dealt exists, and has a frame for each of its blows. */
   const clips = new Map(used.map(([, name, , hits]) => [name, hits?.split(",").length ?? 0]));
   const named = new Map([...source.matchAll(/^  (\w+): .*?take\("(\w+)"/gm)].map(([, clip, take]) => [clip, take]));
-  for (const [key, move] of Object.entries(MOVES)) {
+  for (const [key, move] of Object.entries({ ...MOVES, ...POWERS })) {
+    assert.ok(named.has(move.clip) || !move.cast, key);
     for (const c of move.also ?? []) {
       const take = named.get(c.replace("-", ""));
       assert.ok(take, `${key} deals ${c}`);
@@ -169,4 +170,23 @@ test("squeezed numbers come back exactly, whatever they are", () => {
   plain.set([0, 0, 255, 255, 0, 128, 255, 127]);
   const sections = [[0, 24, 2, 4], [24, 12, 1, 3], [36, 12, 2, 1]];
   assert.deepEqual(expand(squeeze(plain, sections), sections), plain);
+});
+
+test("Power finishes a string, reads the stick, and is never locked, dear or out of reach", () => {
+  const at = { air: null, push: null, near: true, focus: 99 };
+  const p = (path, o = {}, round = 10) => nextPower(path, { ...at, ...o }, round);
+  assert.deepEqual([p("LL"), p("LH"), p(""), p("", { focus: 100 }), p("", { push: "toward" }), p("", { push: "away" })], ["eclipse", "detonate", "fissure", "dynasty", "checkmate", "ward"]);
+  assert.deepEqual([p("P:detonate"), p("P:fissure"), p("^L", { air: "them" }), p("", { air: "you" })], ["checkmate", "crownfire", "fallingStar", "dropfire"]);
+  assert.equal(p("", { focus: 14 }), null);
+  const seen = new Set();
+  for (let round = 1; round <= 10; round++) {
+    for (const path of ["", "L", "H", "P:fissure", "P:detonate", "P:dynasty"]) for (const air of [null, "them", "you"]) for (const push of [null, "toward", "away"]) for (const near of [true, false]) for (const focus of [0, 20, 60, 100]) {
+      const name = nextPower(path, { air, push, near, focus }, round);
+      if (!name) continue;
+      seen.add(name);
+      assert.ok(POWER_SINCE[name] <= round && COST[name] <= focus && (near || (name !== "checkmate" && name !== "dynasty")), `${name} ${round} ${focus}`);
+    }
+  }
+  assert.deepEqual([...seen].sort(), Object.keys(COST).sort());
+  assert.deepEqual(POWER_LIST.map((r) => r[2]).sort(), Object.keys(COST).sort());
 });

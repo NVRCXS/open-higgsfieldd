@@ -37,6 +37,10 @@ export interface Move {
   range?: number;
   /** For somebody already on the floor. */
   floor?: boolean;
+  /** Fought from where you stand, not closed in for. */
+  still?: boolean;
+  /** What a power lets loose as it lands. */
+  cast?: "wave" | "great" | "arc" | "burst" | "star" | "ward";
 }
 
 export const MOVES = {
@@ -171,4 +175,66 @@ export const COMBO_LIST: [string, string, MoveName][] = [
   ["Butterfly", "L L L H H", "butterfly"],
   ["Overturn", "L L H L H", "kickflip"],
   ["Fault line", "H L H", "faultLine"],
+];
+
+/* ---------- powers ---------- */
+
+/** Paid for in focus. The first is a move; checkmate and dynasty are scenes, in foes.ts. */
+export const POWERS = {
+  fissure: { name: "Fissure", clip: "scoop", hits: [0.3], cancel: 0.52, damage: 12, knock: 5, lift: 3, reach: 1.7, heavy: true, still: true, cast: "wave" },
+  crownfire: { name: "Crownfire", clip: "uplift", hits: [0.5], cancel: 0.92, damage: 20, knock: 10, lift: 4, reach: 2, heavy: true, still: true, cast: "great" },
+  eclipse: { name: "Eclipse", clip: "highKick", hits: [0.2, 0.38], cancel: 0.72, damage: 21, knock: 1.4, lift: 10, reach: 2.7, heavy: true, wide: true, launch: true, spin: -1, hop: 1.7, cast: "arc" },
+  detonate: { name: "Detonate", clip: "palms", also: ["straight", "reverse"], hits: [0.24], cancel: 0.5, damage: 38, knock: 20, lift: 4.4, reach: 2.8, heavy: true, wide: true, cast: "burst" },
+  ward: { name: "Black glass", clip: "ward", hits: [0.12], cancel: 0.6, damage: 10, knock: 9, lift: 0, reach: 1.7, heavy: true, still: true, cast: "ward" },
+  fallingStar: { name: "Falling star", clip: "slam", hits: [0.3, 0.64], cancel: 0.92, damage: 28, knock: 2, lift: -19, reach: 3.4, heavy: true, air: true, cast: "star" },
+  dropfire: { name: "Dropfire", clip: "pound", hits: [0.34], cancel: 0.62, damage: 32, knock: 11, lift: 5, reach: 3.8, heavy: true, wide: true, hop: 0.3, lands: true, cast: "star" },
+} satisfies Record<string, Move>;
+export type PowerName = keyof typeof POWERS | "checkmate" | "dynasty";
+
+export const COST: Record<PowerName, number> = { fissure: 15, ward: 15, fallingStar: 20, dropfire: 20, eclipse: 25, detonate: 25, checkmate: 30, crownfire: 45, dynasty: 100 };
+export const POWER_SINCE: Record<PowerName, number> = { fissure: 1, eclipse: 2, detonate: 3, fallingStar: 4, dropfire: 4, ward: 4, checkmate: 5, crownfire: 6, dynasty: 7 };
+
+export interface Stance {
+  /** Who is up: somebody you launched, only you, or nobody. */
+  air: "them" | "you" | null;
+  push: "toward" | "away" | null;
+  /** Somebody is close enough to rush. */
+  near: boolean;
+  focus: number;
+}
+
+/** One button, read by what came before it. In a string it finishes the string;
+    on its own the stick decides. Falls back to the plain wave, then to nothing. */
+export function nextPower(path: string, s: Stance, round: number): PowerName | null {
+  const wish: PowerName[] =
+    s.air === "them" ? ["fallingStar"]
+      : s.air === "you" ? ["dropfire"]
+        : path.startsWith("P:") ? (path === "P:detonate" ? ["checkmate"] : path === "P:dynasty" ? [] : ["crownfire"])
+          : path.endsWith("L") ? ["eclipse"]
+            : path.endsWith("H") ? ["detonate"]
+              : s.push === "away" ? ["ward"]
+                : s.near && s.focus >= COST.dynasty ? ["dynasty"]
+                  : s.near && s.push === "toward" ? ["checkmate"] : [];
+  if (!s.air) wish.push("fissure");
+  return wish.find((n) => round >= POWER_SINCE[n] && s.focus >= COST[n] && (n !== "checkmate" || s.near)) ?? null;
+}
+
+/** The guide's page on powers. P is the Power button. */
+export const POWER_LIST: [string, string, PowerName][] = [
+  ["Fissure", "P", "fissure"],
+  ["Eclipse", "Any string ending in L, then P", "eclipse"],
+  ["Detonate", "Any string ending in H, then P", "detonate"],
+  ["Falling star", "Launch, then P", "fallingStar"],
+  ["Dropfire", "Jump, then P", "dropfire"],
+  ["Black glass", "Pull away, then P. Turns attacks and waves back", "ward"],
+  ["Checkmate", "Push in, then P, or P after Detonate", "checkmate"],
+  ["Crownfire", "P after Fissure, Checkmate or Black glass", "crownfire"],
+  ["Dynasty", "P up close with a full meter", "dynasty"],
+];
+/** Strings worth learning, long ones that run several powers together. */
+export const ROUTES: [string, string, PowerName][] = [
+  ["Sunrise", "L L P, then L L P in the air", "fallingStar"],
+  ["Demolition", "L H P P P", "checkmate"],
+  ["Night and day", "L H L L L, then P", "fallingStar"],
+  ["Procession", "P P, then sprint and H", "crownfire"],
 ];
