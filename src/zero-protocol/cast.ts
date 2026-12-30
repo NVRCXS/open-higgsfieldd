@@ -1,7 +1,8 @@
 import * as THREE from "three";
 
 import { Motion } from "./motion";
-import { glowLevel } from "./parts";
+import { wear } from "./detail";
+import { glowLevel, TILT } from "./parts";
 import type { EnemyRole } from "./rounds";
 import { open } from "./squeeze";
 
@@ -15,9 +16,9 @@ export const FOES: EnemyRole[] = ["warden", "striker", "elite", "boss"];
 
 export type BoneName =
   | "hips" | "spine" | "chest" | "neck" | "head"
-  | "clavL" | "armL" | "foreL" | "handL" | "fingL" | "tipL" | "thumbL" | "clavR" | "armR" | "foreR" | "handR" | "fingR" | "tipR" | "thumbR"
+  | "clavL" | "armL" | "foreL" | "handL" | "clavR" | "armR" | "foreR" | "handR"
   | "thighL" | "shinL" | "footL" | "toeL" | "thighR" | "shinR" | "footR" | "toeR"
-  | "coatBL" | "coatBR" | "coatFL" | "coatFR";
+  | "coatBL" | "coatBR" | "coatFL" | "coatFR" | "hemBL" | "hemBR" | "hemFL" | "hemFR";
 
 type Span = [offset: number, length: number];
 interface Header {
@@ -27,19 +28,30 @@ interface Header {
   bones: BoneName[];
   parent: Record<BoneName, BoneName | null>;
   at: Record<BoneName, [number, number, number]>;
-  fingertip: Record<"L" | "R", [number, number, number]>;
+  /** Where the middle finger and the thumb begin, which is how a hand is held. */
+  palm: Record<"L" | "R", [middle: [number, number, number], thumb: [number, number, number]]>;
   position: Span;
   normal: Span;
   uv: Span;
   skin: Span;
   weight: Span;
   extra: Span;
+  /** Where the face goes for a blink, for effort and for pain, if it can. */
+  looks: Span[];
+  /** Where each point goes as the hands close, and how its normal turns. */
+  shut: Span;
+  shutN: Span;
   levels: Span[];
   albedo: Span;
   relief: Span;
 }
 
+/** Metres a face point moves at the far end of its byte. */
+const LOOK_REACH = 0.0254;
+const SHUT_REACH = 0.13;
+
 export class Model {
+  readonly expressive: boolean;
   readonly bones: BoneName[];
   readonly parent: Header["parent"];
   readonly at = {} as Record<BoneName, THREE.Vector3>;
@@ -53,7 +65,8 @@ export class Model {
     this.bones = header.bones;
     this.parent = header.parent;
     for (const b of header.bones) this.at[b] = new THREE.Vector3(...header.at[b]);
-    this.orient();
+    this.orient(header);
+    this.expressive = header.looks.length > 0;
 
     const view = <T extends ArrayBufferView>(T: { new (b: ArrayBuffer, o: number, n: number): T; BYTES_PER_ELEMENT: number }, [o, n]: Span) => new T(data, o, n / T.BYTES_PER_ELEMENT);
     const packed = view(Uint16Array, header.position);
@@ -68,6 +81,9 @@ export class Model {
       skinIndex: new THREE.BufferAttribute(view(Uint8Array, header.skin), 4),
       skinWeight: new THREE.BufferAttribute(view(Uint8Array, header.weight), 4, true),
       extra: new THREE.BufferAttribute(view(Uint8Array, header.extra), 4, true),
+      shut: new THREE.BufferAttribute(view(Int16Array, header.shut), 4, true),
+      shutN: new THREE.BufferAttribute(view(Int8Array, header.shutN), 4, true),
+      ...Object.fromEntries(header.looks.map((span, i) => [`look${i}`, new THREE.BufferAttribute(view(Int8Array, span), 4, true)])),
     };
     this.levels = header.levels.map((span) => {
       const g = new THREE.BufferGeometry();
@@ -81,7 +97,7 @@ export class Model {
     return this.levels[Math.min(level, this.levels.length - 1)];
   }
 
-  private orient() {
+  private orient(header: Header) {
     const down = new THREE.Vector3(0, -1, 0);
     const dir = (a: BoneName, b: BoneName) => this.at[b].clone().sub(this.at[a]).normalize();
     for (const b of this.bones) this.rest[b] = new THREE.Quaternion();
@@ -90,18 +106,18 @@ export class Model {
       const turn = (from: THREE.Vector3, to: THREE.Vector3, on: THREE.Quaternion) => new THREE.Quaternion().setFromUnitVectors(from, to).multiply(on);
       const upper = dir(bone("arm"), bone("fore"));
       const lower = dir(bone("fore"), bone("hand"));
-      const palm = dir(bone("hand"), bone("fing"));
+      const [middle, thumbAt] = header.palm[s].map((p) => new THREE.Vector3(...p));
+      const palm = middle.sub(this.at[bone("hand")]).normalize();
       const arm = turn(down, upper, new THREE.Quaternion());
       const fore = turn(upper, lower, arm);
       const hand = turn(lower, palm, fore);
       /* Thumbs forward when the arms hang: half the roll sits in the forearm. */
-      const thumb = this.at[bone("thumb")].clone().sub(this.at[bone("hand")]).applyQuaternion(hand.clone().invert());
+      const thumb = thumbAt.sub(this.at[bone("hand")]).applyQuaternion(hand.clone().invert());
       const roll = Math.atan2(thumb.x, thumb.z);
       const twist = (k: number) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), roll * k);
       this.rest[bone("arm")] = arm;
       this.rest[bone("fore")] = fore.multiply(twist(0.5));
       this.rest[bone("hand")] = hand.multiply(twist(1));
-      for (const f of ["fing", "tip", "thumb"]) this.rest[bone(f)] = this.rest[bone("hand")].clone();
       const thigh = dir(bone("thigh"), bone("shin"));
       const shin = dir(bone("shin"), bone("foot"));
       this.rest[bone("thigh")] = turn(down, thigh, new THREE.Quaternion());
@@ -174,25 +190,54 @@ const STUDIO = /* glsl */ `
     vec3 cloth = mix(vec3(0.3), diffuseColor.rgb, 0.45);
     float left = edge * smoothstep(-0.05, 0.75, dot(body, vec3(-0.86, 0.34, -0.38)));
     float right = edge * smoothstep(-0.05, 0.75, dot(body, vec3(0.88, 0.26, -0.4)));
+    /* Hair shines in a band across its fall; a wet eye keeps one hard spark. */
+    vec3 halfway = normalize(key + eye);
+    if (vExtra.z > 3.5 && vExtra.z < 4.5) {
+      vec3 fall = normalize((viewMatrix * vec4(0.0, 0.8, 0.6, 0.0)).xyz + normal * 0.3);
+      float th = dot(fall, halfway);
+      reflectedLight.directSpecular += vec3(0.5, 0.62, 0.8) * pow(sqrt(max(0.0, 1.0 - th * th)), 48.0) * 0.012 * open;
+    } else if (vExtra.z > 5.5) reflectedLight.directSpecular += vec3(0.9) * pow(saturate(dot(normal, halfway)), 260.0);
     reflectedLight.directSpecular += cloth * (vec3(0.2, 0.5, 1.0) * left * 1.45 + vec3(1.0, 0.43, 0.11) * right * 1.6) * uStudio.z;
+
+    /* Pale skin and cloth hold their detail under a floodlight. */
+    reflectedLight.directDiffuse /= 1.0 + (skin ? 0.7 : 0.35) * max(reflectedLight.directDiffuse.r, max(reflectedLight.directDiffuse.g, reflectedLight.directDiffuse.b));
+    /* Folds and pockets: the sky cannot see in, and lamps only partly. */
+    float shut = vExtra.w;
+    reflectedLight.indirectDiffuse *= shut;
+    reflectedLight.indirectSpecular *= shut;
+    reflectedLight.directDiffuse *= 0.42 + 0.58 * shut;
+    reflectedLight.directSpecular *= 0.25 + 0.75 * shut;
   }`;
 /** Key, fill and rim strength. */
 export const studio = { value: new THREE.Vector3(0.62, 0.1, 1) };
 
 /** Photographic skin, cloth and gear under the game's lighting. */
 export function personMaterial(model: Model) {
+  /* Blink, effort, pain: how far the face has gone to each. */
+  const look = { value: new THREE.Vector3() };
+  /** 0 open hand, 1 fist. */
+  const grip = { value: 0 };
   const m = new THREE.MeshStandardMaterial({
     map: model.albedo, normalMap: model.relief, metalness: 0, side: THREE.DoubleSide, alphaTest: 0.36, alphaToCoverage: true, envMapIntensity: 1.75,
   });
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uGlow = glowLevel;
-    shader.uniforms.uStudio = studio;
+    Object.assign(shader.uniforms, { uStudio: studio, uWear: wear(), uLook: look, uGrip: grip });
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nattribute vec4 extra;\nvarying vec3 vExtra;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvExtra = vec3(extra.x, extra.y * 4.0, extra.z * 255.0);");
+      .replace("#include <common>", `#include <common>\nattribute vec4 extra;\nattribute vec4 shut;\nattribute vec4 shutN;\nuniform float uGrip;\nvarying vec4 vExtra;\n${model.expressive ? "attribute vec4 look0;\nattribute vec4 look1;\nattribute vec4 look2;\nuniform vec3 uLook;" : ""}`)
+      .replace("#include <beginnormal_vertex>", "#include <beginnormal_vertex>\nobjectNormal += shutN.xyz * uGrip * 2.0;")
+      .replace("#include <begin_vertex>", `#include <begin_vertex>\ntransformed += shut.xyz * uGrip * ${SHUT_REACH};\nvExtra = vec4(extra.x, extra.y * 4.0, extra.z * 255.0, extra.w);\n${model.expressive ? `transformed += (look0.xyz * uLook.x + look1.xyz * uLook.y + look2.xyz * uLook.z) * ${LOOK_REACH};` : ""}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vExtra;\nuniform float uGlow;\nuniform vec3 uStudio;")
-      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = vExtra.x;")
+      .replace("#include <common>", "#include <common>\nvarying vec4 vExtra;\nuniform float uGlow;\nuniform vec3 uStudio;\nuniform sampler2D uWear;")
+      .replace("#include <normalmap_pars_fragment>", `#include <normalmap_pars_fragment>\n${TILT}`)
+      .replace("#include <roughnessmap_fragment>", /* glsl */ `/* Grain too fine for the picture: hide, weave and pores. */
+        bool hide = vExtra.z > 0.5 && vExtra.z < 1.5, woven = vExtra.z > 1.5 && vExtra.z < 2.5, bareSkin = vExtra.z > 2.5 && vExtra.z < 3.5;
+        vec4 grain = texture2D(uWear, vMapUv * (hide ? 19.0 : woven ? 34.0 : 26.0));
+        float close = smoothstep(11.0, 2.5, length(vViewPosition)) * (hide || woven || bareSkin ? 1.0 : 0.0);
+        float roughnessFactor = clamp(vExtra.x + (grain.b - 0.45) * (hide ? 0.42 : bareSkin ? 0.3 : 0.1) * close + (hide ? 0.06 : 0.0), 0.05, 1.0);
+        diffuseColor.rgb *= 1.0 + (grain.b - 0.5) * (hide ? 0.34 : woven ? 0.2 : 0.07) * close;
+        if (hide) diffuseColor.rgb *= 1.0 - grain.a * 0.3 * close;`)
+      .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\nnormal = zpTilt(normal, vMapUv, (grain.rg - 0.5) * (hide ? 0.62 : woven ? 0.34 : 0.16) * close);")
       .replace(
         "#include <emissivemap_fragment>",
         /* glsl */ `#include <emissivemap_fragment>
@@ -204,6 +249,6 @@ export function personMaterial(model: Model) {
       )
       .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\nreflectedLight.directSpecular /= 1.0 + reflectedLight.directSpecular / 1.1;\n" + STUDIO);
   };
-  m.customProgramCacheKey = () => "zp-person";
-  return m;
+  m.customProgramCacheKey = () => (model.expressive ? "zp-person-face" : "zp-person");
+  return { material: m, look: look.value, grip };
 }

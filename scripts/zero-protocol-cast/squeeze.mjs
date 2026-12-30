@@ -19,7 +19,7 @@ for (const path of process.argv.slice(2)) {
   if (header.takes) header.sections = [[0, body.length, 2, header.bones.length * 4 + 2]];
   else {
     header.sections = [
-      [...header.position, 2, 4], [...header.normal, 1, 4], [...header.uv, 2, 2], [...header.skin, 1, 4], [...header.weight, 1, 4], [...header.extra, 1, 4],
+      [...header.position, 2, 4], [...header.normal, 1, 4], [...header.uv, 2, 2], [...header.skin, 1, 4], [...header.weight, 1, 4], [...header.extra, 1, 4], ...header.looks.map((l) => [...l, 1, 4]), [...header.shut, 2, 4], [...header.shutN, 1, 4],
       ...header.levels.map((l) => [...l, 2, 1]),
     ];
     plain = body.slice(0, header.albedo[0]);

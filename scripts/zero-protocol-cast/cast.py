@@ -15,9 +15,11 @@ def skin_tone(img, color=(1, 1, 1), stubble=0.0, warmth=0.0):
     return Image.fromarray((a * 255).astype(np.uint8), "RGB").convert("RGBA")
 
 
-def split(person, folder, styles, size, rough, normal=None, shade=None, fill=False):
+def split(person, folder, styles, size, rough, normal=None, shade=None, fill=False, cut=None):
     """Dresses a garment piece by piece: `styles` picks a dye for each one."""
     g, v, w = person.garment(folder)
+    if cut:
+        v = cut(person, v, w)
     img = b.picture(f"{folder}/*diffuse.png")
     if fill:
         a = np.asarray(img.convert("RGB")).astype(int)
@@ -39,6 +41,38 @@ def split(person, folder, styles, size, rough, normal=None, shade=None, fill=Fal
                 box = (q[:, 0].min(), 1 - q[:, 1].max(), q[:, 0].max(), 1 - q[:, 1].min())
                 person.add(Part(v, g.vt, triangles(chosen), w, tint(img, s["color"], s.get("contrast", 1.1), s.get("gain", 1), box=box), bumps, s.get("size", size), s.get("rough", rough), kind=s.get("kind", 2)))
     return g, v, w
+
+
+def tailor(waist=None, sleeve=0.066):
+    """Takes a garment in. The patterns are cut loose, and loose cloth held up
+    by bones alone balloons at the shoulder and hangs like a barrel."""
+    def cut(person, v, w):
+        v = v.copy()
+        for s in "LR":
+            a, f = person.at[f"arm{s}"], person.at[f"fore{s}"]
+            axis = (f - a) / np.linalg.norm(f - a)
+            mine = w[:, [b.B[f"arm{s}"], b.B[f"clav{s}"]]].sum(1)
+            u = (v - a) @ axis
+            side = v - a - u[:, None] * axis
+            r = np.linalg.norm(side, axis=1)
+            fit = np.where(r > sleeve, sleeve + (r - sleeve) * 0.4, r)
+            k = np.clip(mine * 1.4 - 0.2, 0, 1) * np.clip((u + 0.05) / 0.06, 0, 1) * np.clip((np.linalg.norm(f - a) - u) / 0.05, 0, 1)
+            v += side * (((fit - r) / np.maximum(r, 1e-6)) * k)[:, None]
+        if waist:
+            top, ease = waist
+            body = person.v[(abs(person.v[:, 1] - top) < 0.05) & (abs(person.v[:, 0]) < 0.2)]
+            ba, br = np.arctan2(body[:, 0], body[:, 2]), np.hypot(body[:, 0], body[:, 2])
+            steps = np.linspace(-np.pi, np.pi, 49)
+            near = [np.abs(np.arctan2(np.sin(ba - a), np.cos(ba - a))) < 0.2 for a in steps]
+            hug = np.array([br[m].max() if m.any() else np.median(br) for m in near]) + ease
+            a, r = np.arctan2(v[:, 0], v[:, 2]), np.hypot(v[:, 0], v[:, 2])
+            slack = np.interp(a, steps, hug) + np.clip(abs(v[:, 1] - top) - 0.02, 0, None) * 0.3
+            arms = w[:, [i for i, n in enumerate(b.BONES) if n.startswith(("arm", "fore", "hand"))]].sum(1)
+            k = np.where((r > slack) & (v[:, 1] > top - 0.12) & (v[:, 1] < top + 0.3) & (arms < 0.3), slack / np.maximum(r, 1e-6), 1)
+            v[:, 0] *= k
+            v[:, 2] *= k
+        return v
+    return cut
 
 
 # ---------- gear moulded to the body ----------
@@ -288,10 +322,12 @@ def coat_tail(person, jacket, w_jacket, hem, color, swatch, bumps, size=640, fla
                 uvs.append([c / (cols - 1), 1 - u])
                 hang = np.clip((top - 0.02 - y) / 0.2, 0, 1)
                 front = np.clip((np.cos(a2) + 0.45) / 0.9, 0, 1)
+                low = np.clip((0.86 - y) / 0.22, 0, 1)
                 row = np.zeros(len(b.BONES))
                 row[b.B["hips"]] = 1 - hang
-                row[b.B[f"coatF{s}"]] = hang * front
-                row[b.B[f"coatB{s}"]] = hang * (1 - front)
+                for end, share in (("F", front), ("B", 1 - front)):
+                    row[b.B[f"coat{end}{s}"]] = hang * share * (1 - low)
+                    row[b.B[f"hem{end}{s}"]] = hang * share * low
                 ws.append(row)
         W = cols
         tris = []
@@ -307,7 +343,7 @@ def coat_tail(person, jacket, w_jacket, hem, color, swatch, bumps, size=640, fla
     n = 72
     for i in range(n + 1):
         a = 0.13 + (2 * np.pi - 0.26) * i / n
-        for k, (dy, out_by) in enumerate(((0.024, 0.010), (0.02, 0.019), (-0.02, 0.021), (-0.024, 0.012))):
+        for k, (dy, out_by) in enumerate(((0.022, 0.003), (0.018, 0.011), (-0.018, 0.012), (-0.022, 0.004))):
             d = reach(a) + out_by
             pts.append([np.sin(a) * d, top + dy, np.cos(a) * d * 0.94])
             uvs.append([i / n, k / 3])
@@ -354,7 +390,7 @@ def hero():
     """Kade Arden, early thirties: lean, broken nose, silver through the fringe."""
     p = b.Person(b.build_shape({"caucasian": 0.62, "african": 0.38}, 0.62, -0.12, 0.04, 0.9,
                                head__head_rectangular=0.35, chin__chin_jaw_drop_incr=0.2, chin__chin_width_incr=0.25, chin__chin_cleft_incr=0.4, nose__nose_hump_incr=0.45, nose__nose_width2_incr=0.2,
-                               cheek__cheek_bones_incr=0.45, cheek__cheek_inner_decr=0.25, eyebrows__eyebrows_trans_down=0.55, eyebrows__eyebrows_angle_down=0.45, mouth__mouth_scale_horiz_incr=0.2, mouth__mouth_upperlip_volume_decr=0.2, torso__torso_vshape_incr=0.35))
+                               cheek__cheek_bones_incr=0.45, cheek__cheek_inner_decr=0.25, eyebrows__eyebrows_trans_down=0.55, eyebrows__eyebrows_angle_down=0.45, mouth__mouth_scale_horiz_incr=0.2, mouth__mouth_upperlip_volume_decr=0.2, torso__torso_vshape_incr=0.35), looks=True)
     dark, COAT = 0x3a3b3e, 0x4a1210
 
     islands = [(0, 0.16, 0.10, 0.175), (0, 0.21, 0.175, 0.225), (0.57, 0.695, 0, 0.32), (0.83, 0.97, 0.24, 0.57), (0.60, 0.81, 0.55, 0.64)]
@@ -366,14 +402,27 @@ def hero():
                 {"color": dark, "size": 300, "rough": 0.9, "contrast": 0.1, "where": shirt},
                 {"color": COAT, "size": 1000, "rough": 0.40, "kind": 1, "contrast": 1.0, "where": lambda q, uv: not jeans(q, uv) and not shirt(q, uv)}]
 
-    g, v, w = split(p, "clothes/male_casualsuit05", style, 512, 0.7, "clothes/male_casualsuit05/*normal.png", None, True)
+    g, v, w = split(p, "clothes/male_casualsuit05", style, 512, 0.7, "clothes/male_casualsuit05/*normal.png", None, True, tailor((1.0, 0.022)))
     boots(p, 0x2a211c)
     skirt, grain = leather(640, 640, COAT, trim=0xe8c9a0)
     coat_tail(p, v, w, 0.52, COAT, skirt, grain, 330, 0.075, top=1.0, rough=0.40)
     e = eye_line(p)
-    scalp = lambda q: q[1] > e[1] + 0.078 - max(0, abs(q[0]) - 0.05) * 1.2 or (q[2] < e[2] - 0.115 and q[1] > e[1] - 0.05)
-    p.skin(p.shade_skin(skin_tone(b.picture("skins/young_caucasian_male/*diffuse.png"), (0.86, 0.76, 0.68)), scalp, 0x1d1613, 5), 1900, 700)
+
+    # Height of the hairline above the eyes, from the forehead round to the nape:
+    # a slight peak, temple, sideburn, over the ear, and down the neck.
+    turn = [0, 0.22, 0.62, 0.84, 1.08, 1.26, 1.44, 1.58, 1.86, 2.02, 2.4, np.pi]
+    line = [0.069, 0.071, 0.077, 0.052, 0.028, -0.014, -0.020, 0.010, 0.014, -0.034, -0.082, -0.094]
+
+    def scalp(q):
+        """Metres inside the hairline."""
+        x, z = abs(q[0]), q[2] - e[2] + 0.085
+        if x > 0.12 or q[1] < e[1] - 0.14:
+            return -1
+        return q[1] - e[1] - np.interp(np.arctan2(x, z), turn, line)
+
+    p.skin(p.shade_skin(skin_tone(b.picture("skins/young_caucasian_male/*diffuse.png"), (0.86, 0.76, 0.68)), scalp, 0x1d1613), 1900, 700)
     p.eyes(calm)
+    p.teeth()
 
     def streak(img):
         a = np.asarray(img).astype(float)
@@ -383,7 +432,7 @@ def hero():
         a[..., :3] = a[..., :3] * (1 - band[..., None] * 0.85) + np.clip(a[..., :3] * 4.2 + 30, 0, 235) * band[..., None] * 0.85
         return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), "RGBA")
 
-    p.cards("hair/short04", 0x1d1613, 620, 0.5, streak, 1.1)
+    p.cards("hair/short04", 0x1d1613, 620, 0.5, streak, 1.1, fringe=scalp)
     p.cards("eyebrows/eyebrow005", 0x2a1d17, 260, 0.8)
     p.cards("eyelashes/eyelashes01", 0x0a0808, 160, 0.8)
     return p, 2048
@@ -393,7 +442,7 @@ def boss():
     """Director Voss, sixty: heavy jaw, shaved head, a lens where the left eye was."""
     p = b.Person(b.build_shape({"caucasian": 1.0}, 0.55, 0.25, 0.55, 0.7,
                                head__head_square=0.5, chin__chin_width_incr=0.6, chin__chin_prominent_incr=0.4, chin__chin_jaw_drop_incr=0.35, nose__nose_curve_convex=0.35, nose__nose_scale_vert_incr=0.3,
-                               eyebrows__eyebrows_trans_down=0.5, eyebrows__eyebrows_angle_down=0.4, mouth__mouth_angles_down=0.6, mouth__mouth_scale_vert_decr=0.3, neck__neck_scale_horiz_incr=0.35, forehead__forehead_temple_decr=0.3))
+                               eyebrows__eyebrows_trans_down=0.5, eyebrows__eyebrows_angle_down=0.4, mouth__mouth_angles_down=0.6, mouth__mouth_scale_vert_decr=0.3, neck__neck_scale_horiz_incr=0.35, forehead__forehead_temple_decr=0.3), looks=True)
 
     def style(v, faces, g, img):
         if v[:, 1].max() < 1.2 or len(faces) < 2000:
@@ -403,7 +452,7 @@ def boss():
         return [{"color": 0x3d090d, "size": 260, "rough": 0.7, "where": collar, "contrast": 0.55, "gain": 0.8}, {"color": 0x3d090d, "size": 90, "rough": 0.7, "where": cuff, "contrast": 0.4},
                 {"color": 0xb7ae9c, "size": 1000, "rough": 0.72, "contrast": 1.5, "where": lambda q, uv: not collar(q, uv) and not cuff(q, uv)}]
 
-    g, v, w = split(p, "clothes/male_elegantsuit01", style, 512, 0.75)
+    g, v, w = split(p, "clothes/male_elegantsuit01", style, 512, 0.75, cut=tailor((1.0, 0.03), 0.07))
     boots(p, 0x3a1512)
     skirt, grain = fabric(640, 640, 0xc9c0ae, 2, 0.0, 0.07)
     d = ImageDraw.Draw(skirt, "RGBA")
@@ -414,6 +463,7 @@ def boss():
     coat_tail(p, v, w, 0.36, 0xb7ae9c, skirt, grain, 340, 0.13, top=1.0, rough=0.78)
     p.skin(skin_tone(b.picture("skins/middleage_caucasian_male/*diffuse.png"), (0.92, 0.86, 0.82)), 1900, 500, glove=0x3d0d10)
     p.eyes(calm)
+    p.teeth()
     p.cards("eyebrows/eyebrow008", 0x5a5047, 260, 0.8)
     p.cards("eyelashes/eyelashes01", 0x15110f, 160, 0.8)
     # The implant: a plate let into the temple, a machined ring, dark glass and
@@ -435,7 +485,7 @@ def soldier(shape, cloth, plate, trim, skin, lens, gear):
         belt = lambda q, uv: q[1] > 0.98
         return [{"color": cloth, "size": 760, "rough": 0.88, "contrast": 1.15, "gain": 1.0, "where": belt}, {"color": cloth, "size": 660, "rough": 0.9, "contrast": 1.0, "gain": 0.86, "where": lambda q, uv: not belt(q, uv) and q[1] > 0.13}]
 
-    g, v, w = split(p, "clothes/male_casualsuit01", style, 640, 0.88, "clothes/male_casualsuit01/*normal.png", "clothes/male_casualsuit01/*ao.png")
+    g, v, w = split(p, "clothes/male_casualsuit01", style, 640, 0.88, "clothes/male_casualsuit01/*normal.png", "clothes/male_casualsuit01/*ao.png", cut=tailor())
     boots(p, 0x1b1a19, 120)
     surface = (v, g.faces, w)
     vest(p, surface, plate, trim, 400, 0.024 if gear != "elite" else 0.03, gear != "elite")

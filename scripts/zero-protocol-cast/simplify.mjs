@@ -31,6 +31,9 @@ for (const file of (await readdir(src)).filter((f) => f.endsWith(".raw"))) {
   const bones = read("bones", Uint8Array);
   const weights = read("weights", Uint8Array);
   const extra = read("extra", Float32Array);
+  const looks = read("looks", Float32Array);
+  const shut = read("shut", Float32Array);
+  const shutN = read("shutN", Float32Array);
   const count = pos.length / 3;
 
   /* Keep faces and hair longer than cloth: detail there is what reads. */
@@ -63,7 +66,17 @@ for (const file of (await readdir(src)).filter((f) => f.endsWith(".raw"))) {
   const S = new Uint8Array(n * 4);
   const W = new Uint8Array(n * 4);
   const X = new Uint8Array(n * 4);
+  /* Three looks, in steps of a fifth of a millimetre, for those who have them. */
+  const F = looks.some((d) => Math.abs(d) > 1e-5) ? [0, 1, 2].map(() => new Int8Array(n * 4)) : [];
+  /* Hands closing: up to 13 cm, and half the turn of a normal. */
+  const H = new Int16Array(n * 4);
+  const HN = new Int8Array(n * 4);
   keep.forEach((i, k) => {
+    for (let a = 0; a < 3; a++) {
+      H[k * 4 + a] = Math.round((shut[i * 3 + a] / 0.13) * 32767);
+      HN[k * 4 + a] = Math.round((shutN[i * 3 + a] / 2) * 127);
+    }
+    F.forEach((f, l) => { for (let a = 0; a < 3; a++) f[k * 4 + a] = Math.max(-127, Math.min(127, Math.round((looks[i * 9 + l * 3 + a] / 0.0254) * 127))); });
     for (let a = 0; a < 3; a++) {
       P[k * 4 + a] = Math.round(((pos[i * 3 + a] - lo[a]) / (hi[a] - lo[a])) * 65535);
       N[k * 4 + a] = Math.round(nor[i * 3 + a] * 127);
@@ -75,7 +88,7 @@ for (const file of (await readdir(src)).filter((f) => f.endsWith(".raw"))) {
       sum += W[k * 4 + a] = weights[i * 4 + a];
     }
     W[k * 4] += 255 - sum;
-    X.set([Math.round(extra[i * 3] * 255), Math.round(Math.min(1, extra[i * 3 + 1] / 4) * 255), extra[i * 3 + 2], 0], k * 4);
+    X.set([Math.round(extra[i * 4] * 255), Math.round(Math.min(1, extra[i * 4 + 1] / 4) * 255), extra[i * 4 + 2], Math.round(extra[i * 4 + 3] * 255)], k * 4);
   });
 
   const chunks = [];
@@ -89,8 +102,8 @@ for (const file of (await readdir(src)).filter((f) => f.endsWith(".raw"))) {
     return [start, b.length];
   };
   const header = {
-    count: n, lo, hi, bones: meta.bones, parent: meta.parent, at: meta.at, fingertip: meta.fingertip,
-    position: put(P), normal: put(N), uv: put(U), skin: put(S), weight: put(W), extra: put(X),
+    count: n, lo, hi, bones: meta.bones, parent: meta.parent, at: meta.at, palm: meta.palm,
+    position: put(P), normal: put(N), uv: put(U), skin: put(S), weight: put(W), extra: put(X), looks: F.map(put), shut: put(H), shutN: put(HN),
     levels: levels.map((l) => put(Uint16Array.from(l, (i) => map[i]))),
     albedo: put(await readFile(`${src}/${name}.albedo.webp`)), relief: put(await readFile(`${src}/${name}.normal.webp`)),
   };

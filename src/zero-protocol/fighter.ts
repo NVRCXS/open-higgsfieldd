@@ -126,6 +126,10 @@ export type ClipName = keyof typeof CLIPS;
 
 /** Takes where the body, not the feet, carries the weight. */
 const TUMBLES = ["roll", "getup", "backflip", "knee", "fling", "flingB", "trip", "wheel", "sideFlip"];
+/** Struck with the open hand, or held out to give or stop something. */
+const OPEN = ["palms", "ward", "uplift", "scoop"];
+/** What it costs to be on the wrong end. */
+const HURTS: Partial<Record<ClipName, number>> = { staggerA: 1, staggerB: 1, airborne: 1, tumble: 1, trip: 0.8, dazed: 0.7, kneel: 0.6, blockHit: 0.35 };
 /** Travelling loops, with the pace in m/s each was performed at. */
 const GAITS: [string, number][] = [["walk", 1.5], ["jog", 3.3], ["run", 4.6]];
 const UPPER: MotionBone[] = ["clavL", "armL", "foreL", "clavR", "armR", "foreR"];
@@ -142,6 +146,7 @@ export class Fighter {
   private readonly bones: Record<BoneName, THREE.Bone>;
   private readonly material: THREE.MeshStandardMaterial;
   private clip: Clip | null = null;
+  private named: ClipName = "jab";
   private clipTime = 0;
   private hits: number[] = [];
   /** Where in the take, and when, the present stretch began. */
@@ -163,6 +168,9 @@ export class Fighter {
   private phase = 0;
   private coat = 0;
   private coatV = 0;
+  private hem = 0;
+  private hemV = 0;
+  private readonly look: THREE.Vector3;
   private time = Math.random() * 9;
   /** Eased joint angles, before they are shared out along the skeleton. */
   private readonly goal = Object.fromEntries(POSED.map((n) => [n, new THREE.Vector3()])) as Record<Posed, THREE.Vector3>;
@@ -184,12 +192,12 @@ export class Fighter {
   gaze: number | null = null;
   private bank = 0;
   private surge = 0;
-  private look = 0;
+  private turned = 0;
   private lastYaw = 0;
   private lastForward = 0;
 
   /** 0 open hand, 1 fist. */
-  private grip = 0;
+  private readonly grip: { value: number };
   private lift = 0;
   private readonly hipsAt: number;
 
@@ -199,7 +207,10 @@ export class Fighter {
     this.now = cast.motion.blank();
     this.spare = cast.motion.blank();
     this.from = cast.motion.blank().q;
-    this.material = personMaterial(model);
+    const { material, look, grip } = personMaterial(model);
+    this.grip = grip;
+    this.material = material;
+    this.look = look;
     const mesh = (this.mesh = new THREE.SkinnedMesh(model.geometry(level), this.material));
     const bones = {} as Record<BoneName, THREE.Bone>;
     for (const name of model.bones) {
@@ -257,6 +268,7 @@ export class Fighter {
   play(name: ClipName | null, hits?: number[], mirrored = false) {
     const clip: Clip | null = name ? CLIPS[name] : null;
     this.clip = clip;
+    if (name) this.named = name;
     this.clipTime = 0;
     this.hits = hits ?? clip?.hits ?? [];
     this.mirrored = mirrored;
@@ -318,7 +330,7 @@ export class Fighter {
     this.bank += ((loose ? Math.max(-0.3, Math.min(0.3, turning * forward * 0.009)) : 0) - this.bank) * damp(8, dt);
     this.surge += ((loose ? Math.max(-0.2, Math.min(0.24, pushing * 0.011)) : 0) - this.surge) * damp(7, dt);
     const seen = this.gaze === null ? 0 : Math.max(-1.1, Math.min(1.1, angleTo(this.yaw, this.gaze)));
-    this.look += (seen - this.look) * damp(8, dt);
+    this.turned += (seen - this.turned) * damp(8, dt);
 
     const speed = Math.hypot(forward, side);
     const { clip, now } = this;
@@ -352,7 +364,7 @@ export class Fighter {
     for (const name of POSED) {
       const [x, y, z] = pose[name] ?? ZERO;
       const g = goal[name];
-      const looking = loose && name === "head" ? this.look * 0.65 : loose && name === "spine" ? this.look * 0.2 : 0;
+      const looking = loose && name === "head" ? this.turned * 0.65 : loose && name === "spine" ? this.turned * 0.2 : 0;
       g.x += (x - g.x) * k;
       g.y += (y + looking - g.y) * k;
       g.z += (z - g.z) * k;
@@ -368,7 +380,7 @@ export class Fighter {
         at("head").setFromEuler(joint("head", 0.6));
         for (const b of ["armL", "foreL", "armR", "foreR"] as const) at(b).setFromEuler(joint(b));
         for (const b of ["clavL", "clavR"] as const) at(b).identity();
-      } else if (loose) for (const b of ["neck", "head"] as const) at(b).premultiply(q1.setFromAxisAngle(UP, this.look * 0.35));
+      } else if (loose) for (const b of ["neck", "head"] as const) at(b).premultiply(q1.setFromAxisAngle(UP, this.turned * 0.35));
       /* These shoes are flat where the performers' toes were not. */
       at("toeL").identity();
       at("toeR").identity();
@@ -391,6 +403,7 @@ export class Fighter {
       bones.hips.position.y = this.fromHips + (bones.hips.position.y - this.fromHips) * w;
     } else if (captured) this.plant(TUMBLES.includes(clip?.take ?? ""));
     if (COATED.includes(this.role)) this.swingCoat(dt, forward, gust);
+    if (this.model.expressive) this.emote(dt);
 
     this.root.position.set(this.x, 0, this.z);
     this.root.rotation.y = this.yaw + this.spin;
@@ -481,8 +494,8 @@ export class Fighter {
   /** Hands: open or closed. Captures leave them out. */
   private fingers(k: number, captured: boolean) {
     const { goal, bones } = this;
-    const fist = this.stance > 0.5 ? 1 : 0.28;
-    this.grip += (fist - this.grip) * k;
+    const fist = OPEN.includes(this.clip?.take ?? "") ? 0.12 : this.stance > 0.5 ? 1 : 0.24;
+    this.grip.value += (fist - this.grip.value) * k;
     for (const s of ["L", "R"] as const) {
       const out = s === "L" ? 1 : -1;
       if (!captured) {
@@ -492,9 +505,6 @@ export class Fighter {
         bones[`clav${s}`].rotation.set(0, out * -Math.max(0, -arm.x - 0.5) * 0.12, out * Math.min(0.42, raised));
       }
       bones[`hand${s}`].rotation.set(0.06, 0, 0);
-      bones[`fing${s}`].rotation.set(0, 0, out * -(0.12 + this.grip * 1.2));
-      bones[`tip${s}`].rotation.set(0, 0, out * -(0.2 + this.grip * 1.55));
-      bones[`thumb${s}`].rotation.set(this.grip * 0.55, 0, out * -this.grip * 0.5);
     }
   }
 
@@ -524,13 +534,34 @@ export class Fighter {
     bones.hips.position.y = this.hipsAt + this.lift;
   }
 
+  /** The face: bared teeth behind a blow, a wince under one, a blink between. */
+  private emote(dt: number) {
+    const { clip, look } = this;
+    const hurt = clip ? (HURTS[this.named] ?? 0) : 0;
+    const effort = clip?.hits?.length ? 1 : this.stance > 0.5 ? 0.22 : 0;
+    /* Blinks come unevenly, and never by chance: chance belongs to the fight. */
+    const beat = Math.floor(this.time / 2.7);
+    const at = (this.time % 2.7) - 1.2 - 0.9 * Math.sin(beat * 12.9898);
+    const lid = Math.max(0, 1 - Math.abs(at) / 0.075);
+    look.z += (hurt - look.z) * damp(hurt > look.z ? 30 : 6, dt);
+    look.y += (effort * (1 - look.z) - look.y) * damp(effort > look.y ? 22 : 7, dt);
+    look.x = Math.min(1, lid * (1.15 - look.z * 0.72 - look.y * 0.4));
+  }
+
   /** The skirt trails movement on a spring and is shoved aside by the legs. */
   private swingCoat(dt: number, forward: number, gust: number) {
     const flap = Math.sin(this.time * 7.3) * 0.05 + Math.sin(this.time * 4.1) * 0.05;
     const target = Math.max(-0.2, Math.min(1.05, forward * 0.115)) + Math.abs(this.spin) * 0.12 + flap * (0.5 + gust + forward * 0.12);
     this.coatV += ((target - this.coat) * 60 - this.coatV * 8) * dt;
     this.coat += this.coatV * dt;
-    const { coatBL, coatBR, coatFL, coatFR } = this.bones;
+    /* The hem is a moment behind the rest, and cracks past it when that stops. */
+    const drag = Math.max(-0.7, Math.min(0.7, -this.coatV * 0.085)) + flap * 0.5;
+    this.hemV += ((drag - this.hem) * 95 - this.hemV * 7) * dt;
+    this.hem = Math.max(-0.8, Math.min(0.8, this.hem + this.hemV * dt));
+    const { coatBL, coatBR, coatFL, coatFR, hemBL, hemBR, hemFL, hemFR } = this.bones;
+    hemBL.rotation.x = this.hem + flap * 0.3;
+    hemBR.rotation.x = this.hem - flap * 0.3;
+    hemFL.rotation.x = hemFR.rotation.x = Math.min(this.hem * 0.8, 0.25);
     /* How far each leg swings, read off the leg itself. */
     const swing = (b: THREE.Bone) => (v1.set(0, -1, 0).applyQuaternion(b.quaternion), Math.atan2(-v1.z, -v1.y));
     const legL = Math.max(-1.6, Math.min(1, swing(this.bones.thighL)));

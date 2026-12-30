@@ -42,12 +42,17 @@ def relax(v, edges, rounds, amount=0.5, fixed=None):
 
 
 class Part:
-    def __init__(self, v, vt, tris, weights, albedo, normal=None, size=512, rough=0.8, glow=0.0, kind=0, crop=True, normals=None):
+    def __init__(self, v, vt, tris, weights, albedo, normal=None, size=512, rough=0.8, glow=0.0, kind=0, crop=True, normals=None, looks=(), shut=None):
         used = sorted({c for f in tris for c in f})
         index = {c: i for i, c in enumerate(used)}
         n = vertex_normals(v, tris) if normals is None else normals
         vi = np.array([c[0] for c in used])
         self.v, self.n, self.w = v[vi], n[vi], weights[vi]
+        self.looks = np.stack([a[vi] - v[vi] for a in looks], 1) if len(looks) else np.zeros((len(vi), 3, 3))
+        # How far each point goes as the hand closes, and how its normal turns.
+        self.shut = np.zeros((len(vi), 6))
+        if shut is not None:
+            self.shut = np.concatenate([shut[vi], vertex_normals(v + shut, tris)[vi] - self.n], 1)
         self.uv = vt[np.array([c[1] for c in used])].copy()
         self.uv[:, 1] = 1 - self.uv[:, 1]
         self.t = np.array([[index[c] for c in f] for f in tris])
@@ -250,6 +255,7 @@ def islands(part):
         x1, y1 = np.minimum(np.ceil(uv.max(0) * (w, h) + 2), (w, h))
         q = object.__new__(Part)
         q.v, q.n, q.w, q.t = part.v[ids], part.n[ids], part.w[ids], local.reshape(-1, 3)
+        q.looks, q.shut = part.looks[ids], part.shut[ids]
         q.uv = (uv * (w, h) - (x0, y0)) / (x1 - x0, y1 - y0)
         box = (int(x0), int(y0), int(x1), int(y1))
         nw, nh = part.normal.size
@@ -296,9 +302,37 @@ def pack(parts, side):
 
 
 def join(parts):
-    v, n, uv, w, t, extra, base = [], [], [], [], [], [], 0
+    v, n, uv, w, t, extra, looks, shut, base = [], [], [], [], [], [], [], [], 0
     for p in parts:
         v.append(p.v); n.append(p.n); uv.append(p.uv); w.append(p.w); t.append(p.t + base)
         extra.append(np.tile([p.rough, p.glow, p.kind], (len(p.v), 1)))
+        looks.append(p.looks)
+        shut.append(p.shut)
         base += len(p.v)
-    return [np.concatenate(a) for a in (v, n, uv, w, t, extra)]
+    shut = np.concatenate(shut)
+    return [np.concatenate(a) for a in (v, n, uv, w, t, extra, looks)] + [shut[:, :3], shut[:, 3:]]
+
+
+def creases(v, n, t, cell=0.008, rays=48, steps=13):
+    """How open each point is to the light, 0 to 1: under a lapel, behind a
+    belt and between fingers it is not. Marched through a grid of the surface."""
+    lo = v.min(0) - 0.15
+    dims = np.ceil((v.max(0) + 0.15 - lo) / cell).astype(int)
+    solid = np.zeros(dims, bool)
+    for a, b in ((i, k) for i in range(5) for k in range(5 - i)):
+        p = v[t[:, 0]] + (v[t[:, 1]] - v[t[:, 0]]) * a / 4 + (v[t[:, 2]] - v[t[:, 0]]) * b / 4
+        solid[tuple(((p - lo) / cell).astype(int).T)] = True
+    k = np.arange(rays) + 0.5
+    z = 1 - 2 * k / rays
+    a = k * 2.39996
+    way = np.stack([np.cos(a) * np.sqrt(1 - z * z), np.sin(a) * np.sqrt(1 - z * z), z], 1)
+    out, total = np.zeros(len(v)), np.zeros(len(v))
+    for d in way:
+        face = np.clip(n @ d, 0, None)
+        clear = np.ones(len(v))
+        for s in range(steps):
+            p = v + n * cell * 1.9 + d * cell * (1.2 + s * 1.15)
+            clear[solid[tuple(((p - lo) / cell).astype(int).T)] & (clear == 1)] = s / steps * 0.7
+        out += clear * face
+        total += face
+    return np.clip(out / np.maximum(total, 1e-6), 0, 1) ** 1.2
