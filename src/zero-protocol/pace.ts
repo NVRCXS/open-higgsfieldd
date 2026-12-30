@@ -27,6 +27,7 @@ export class Pace {
   private last = 0;
   private steady = 0;
   private doubt = 0;
+  private stalls = 0;
   private useless = 0;
   private climbing = false;
   /** How slow it was when we last cut something. */
@@ -58,8 +59,10 @@ export class Pace {
   /** Takes one frame's length. `calm` is a moment when a change will not be
       felt. True when `rung` has moved. With `fixed`, it only measures. */
   feed(dt: number, calm: boolean, fixed = false): boolean {
-    /* A hidden tab or a dialog, not a slow frame. */
-    if (dt > 0.25) return false;
+    /* One is a hidden tab or a dialog. Several running are a very slow device. */
+    this.stalls = dt > 0.25 ? this.stalls + 1 : 0;
+    if (this.stalls === 1 || this.stalls === 2) return false;
+    dt = Math.min(dt, 0.25);
     if (this.wait > 0) {
       this.wait -= dt;
       this.last = dt;

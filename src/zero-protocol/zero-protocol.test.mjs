@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import * as THREE from "three";
+
 import { circleBox, createPanels, firstHit, segmentBox, STATICS } from "./arena.ts";
 import { COMBO_LIST, COST, MOVES, nextMove, nextPower, POWER_LIST, POWER_SINCE, POWERS } from "./moves.ts";
 import { Pace } from "./pace.ts";
@@ -248,10 +250,35 @@ test("a pause or hidden tab is not mistaken for a slow device", () => {
   assert.deepEqual(drive(pace, 30, (rung, t, i) => (i % 50 ? 1 / 60 : 3)), []);
 });
 
+test("a device too slow for four frames a second still gets less to draw", () => {
+  const pace = new Pace(7, 0, 1 / 60);
+  drive(pace, 60, (rung) => [0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0.05][rung]);
+  assert.equal(pace.rung, 6);
+});
+
 test("every preset keeps within its pixel budget on any screen", () => {
   for (const p of Object.values(PRESETS)) for (const [w, h] of [[667, 375], [852, 393], [956, 440], [1366, 1024], [2560, 1440]]) {
     const r = sceneRatio(p, 1, w, h, 3);
     assert.ok(r <= p.ratio && (r === 0.7 || w * h * r * r <= p.budget * 1.0001e6));
   }
   for (const { rungs, start } of Object.values(RUNGS)) assert.ok(rungs[start] && rungs.every(([q]) => PRESETS[q]));
+});
+
+test("the mirror shows a point where its reflection meets the floor", async () => {
+  const { sink } = await import("./mirror.ts");
+  const camera = new THREE.PerspectiveCamera(55, 2, 0.1, 100);
+  camera.position.set(1, 1.6, 5);
+  camera.lookAt(-0.5, 1.1, -3);
+  camera.rotateZ(0.05);
+  camera.updateMatrixWorld();
+  const find = sink(camera, new THREE.PerspectiveCamera(), new THREE.Matrix4());
+  for (const p of [[0, 1.8, -2], [-1.5, 0.4, -4], [2, 1, 0]]) {
+    const point = new THREE.Vector3(...p);
+    const below = point.clone().setY(-point.y);
+    /* Where the eye, looking at the reflection, crosses the floor. */
+    const floor = camera.position.clone().lerp(below, camera.position.y / (camera.position.y + point.y));
+    assert.ok(Math.abs(floor.y) < 1e-9);
+    const [a, b] = [point, floor].map((v) => v.clone().applyMatrix4(find));
+    assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 1e-6);
+  }
 });

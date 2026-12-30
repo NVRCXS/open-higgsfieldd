@@ -21,6 +21,7 @@ import { Lens } from "./lens";
 import { COST, MOVES, nextMove, nextPower, POWERS } from "./moves";
 import type { Context, Move, MoveName } from "./moves";
 import { angleTo, clamp01, damp, glowLevel, glowSprite, radialTexture, smooth } from "./parts";
+import { Mirror, reflected } from "./mirror";
 import { Pace } from "./pace";
 import { Powers } from "./power";
 import type { Hue } from "./power";
@@ -159,6 +160,7 @@ export class Game {
   private readonly abort = new AbortController();
   private readonly renderer: THREE.WebGLRenderer;
   private readonly lens: Lens;
+  private readonly mirror: Mirror;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.12, 1700);
   private readonly weather = createWeather();
@@ -192,6 +194,7 @@ export class Game {
   private preset: Preset = PRESETS.high;
   /** Share of the preset's resolution in use. */
   private scale = 1;
+  private deep = false;
   private pace!: Pace;
   private dressed = false;
   private round = 1;
@@ -336,14 +339,15 @@ export class Game {
     const rimWarm = new THREE.DirectionalLight(0xffb070, 0.95);
     rimWarm.position.set(9, 4, 5);
     this.storm.position.set(-20, 60, -40);
-    this.scene.add(new THREE.HemisphereLight(0x7089b0, 0x16141a, 0.95), rimCold, rimWarm, this.storm);
-    this.scene.add(this.city.group, this.roof.group, this.fx.group, this.powers.group, this.player.root);
+    for (const light of [new THREE.HemisphereLight(0x7089b0, 0x16141a, 0.95), rimCold, rimWarm, this.storm]) this.scene.add(reflected(light));
+    this.scene.add(this.city.group, this.roof.group, this.fx.group, reflected(this.powers.group), this.player.root);
     const ribbon = Ribbon.material();
     this.ribbons = LIMBS.map(() => new Ribbon(ribbon));
     this.scene.add(this.contacts.mesh, ...this.ribbons.map((n) => n.mesh));
     /* Bones are settled once a frame, in ground(), for prints and picture both. */
     this.scene.matrixWorldAutoUpdate = false;
     this.lens = new Lens(r);
+    this.mirror = new Mirror(r);
     this.lamps = [new Floodlight(this.scene, -26, -26, 9.7, 0xdff2ff, 0), new Floodlight(this.scene, 26, 26, 9.7, 0xffe3bd, 40)];
 
     const { signal } = this.abort;
@@ -421,19 +425,24 @@ export class Game {
   /** Puts the chosen quality, or Automatic's present rung, into effect. */
   private dress() {
     const { quality } = this.settings;
-    const [name, scale] = quality === "auto" ? RUNGS[this.kind].rungs[this.pace.rung] : [quality, 1];
+    const [name, scale, plain] = quality === "auto" ? RUNGS[this.kind].rungs[this.pace.rung] : [quality, 1];
+    this.deep = PRESETS[name].deep && !plain;
     const next = PRESETS[name];
     this.scale = scale;
     if (next !== this.preset || !this.dressed) {
       this.preset = next;
       this.dressed = true;
       for (const l of this.lamps) l.shadows(next.shadow);
-      this.player.setLevel(next.lead);
-      for (const e of this.enemies) e.body.setLevel(e.role === "boss" ? next.lead : next.crowd);
+      this.detail(next.lead, next.crowd);
       this.fx.thin(next.rain);
       glowLevel.value = next.bloom ? 1 : 0.4;
     }
     this.resize();
+  }
+
+  private detail(lead: number, crowd: number) {
+    this.player.setLevel(lead);
+    for (const e of this.enemies) e.body.setLevel(e.role === "boss" ? lead : crowd);
   }
 
   private resize() {
@@ -441,7 +450,8 @@ export class Game {
     const h = this.hud.canvas.clientHeight || innerHeight;
     const { preset } = this;
     const ratio = sceneRatio(preset, this.scale, w, h, devicePixelRatio);
-    this.lens.configure(Math.round(w * ratio), Math.round(h * ratio), preset.samples, preset.bloom);
+    this.lens.configure(Math.round(w * ratio), Math.round(h * ratio), preset.samples, preset.bloom, this.deep);
+    this.mirror.configure(this.deep, w * ratio, h * ratio);
     const output = Math.min(devicePixelRatio, Math.max(ratio, preset.output));
     if (this.renderer.getPixelRatio() !== output) this.renderer.setPixelRatio(output);
     if (Math.floor(w * output) !== this.hud.canvas.width || Math.floor(h * output) !== this.hud.canvas.height) this.renderer.setSize(w, h, false);
@@ -664,6 +674,7 @@ export class Game {
     this.player.dispose();
     for (const e of this.enemies) e.body.dispose();
     this.lens.dispose();
+    this.mirror.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.hud.dispose();
@@ -741,7 +752,14 @@ export class Game {
     if (this.state === "play") this.stepHud();
 
     this.ground();
-    this.lens.render(this.scene, this.camera);
+    if (this.deep) {
+      /* Broken up by ripples, so the lightest bodies do. */
+      this.detail(2, 2);
+      this.mirror.render(this.scene, this.camera, realDt);
+      this.detail(this.preset.lead, this.preset.crowd);
+    }
+    /* A finisher is filmed: the fight stays sharp and the city goes soft. */
+    this.lens.render(this.scene, this.camera, this.cine, this.camera.position.distanceTo(this.focusPoint) + 2.2);
   }
 
   /** Everything has moved: settle the bones, then set feet on the roof. */

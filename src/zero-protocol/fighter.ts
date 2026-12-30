@@ -2,6 +2,7 @@ import * as THREE from "three";
 
 import { personMaterial } from "./cast";
 import type { BoneName, Cast, Model, Role } from "./cast";
+import { reflected } from "./mirror";
 import { blend } from "./motion";
 import type { Motion, MotionBone, Sample } from "./motion";
 import { angleTo, damp } from "./parts";
@@ -232,7 +233,7 @@ export class Fighter {
     mesh.bind(new THREE.Skeleton(model.bones.map((n) => bones[n])));
     /* From here on, zero means arms hanging and legs straight. */
     for (const name of model.bones) bones[name].rotation.set(0, 0, 0);
-    mesh.castShadow = mesh.receiveShadow = true;
+    reflected(mesh).castShadow = mesh.receiveShadow = true;
     mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 2);
     mesh.position.y = -0.95;
     this.pivot.position.y = 0.95;

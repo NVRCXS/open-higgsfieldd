@@ -4,6 +4,7 @@ import { createPanels, GLASS_HEIGHT, ROOF_HALF, STATICS } from "./arena";
 import type { GlassPanel, StaticBox } from "./arena";
 import type { Weather } from "./city";
 import { spill, wear } from "./detail";
+import { reflected, water } from "./mirror";
 import { box, cyl, glowSprite, merge, part, radialTexture, solidMaterial, TILT } from "./parts";
 
 const EDGE = 0xdfe6ea;
@@ -192,12 +193,12 @@ function floorMaterial(weather: Weather, anisotropy: number) {
     envMapIntensity: 1.7,
   });
   m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, { uTime: weather.uTime, uWear: wear() });
+    Object.assign(shader.uniforms, { uTime: weather.uTime, uWear: wear(), ...water });
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec2 vFloor;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvFloor = position.xz;");
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\nuniform float uTime;\nuniform sampler2D uWear;\nvarying vec2 vFloor;\n${RIPPLES}${EMBLEM}`)
+      .replace("#include <common>", `#include <common>\nuniform float uTime;\nuniform sampler2D uWear;\nuniform sampler2D uMirror;\nuniform mat4 uMirrorAt;\nuniform float uMirrorOn;\nvarying vec2 vFloor;\n${RIPPLES}${EMBLEM}`)
       .replace("#include <normalmap_pars_fragment>", `#include <normalmap_pars_fragment>\n${TILT}`)
       .replace(
         "#include <normal_fragment_maps>",
@@ -226,7 +227,18 @@ function floorMaterial(weather: Weather, anisotropy: number) {
         roughnessFactor = clamp(roughnessFactor + (grain.b - 0.42) * 0.3 * dry, 0.03, 1.0);`,
       )
       /* Rolled off: raw lamp glare off a near-mirror would flood the bloom pass. */
-      .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\nreflectedLight.directSpecular /= 1.0 + reflectedLight.directSpecular / mix(0.08, 0.55, wet * wet * wet);");
+      .replace("#include <lights_fragment_end>", /* glsl */ `#include <lights_fragment_end>
+        reflectedLight.directSpecular /= 1.0 + reflectedLight.directSpecular / mix(0.08, 0.55, wet * wet * wet);
+        if (uMirrorOn > 0.0) {
+          vec4 seen = uMirrorAt * vec4(vFloor.x, 0.0, vFloor.y, 1.0);
+          /* Clear in a puddle, broken by its ripples; smeared on concrete that is only damp. */
+          float damp = smoothstep(0.62, 0.2, roughnessFactor) * 0.55;
+          /* The level is given, not guessed: guessed, it jumps from block to block. */
+          vec4 image = textureLod(uMirror, seen.xy / seen.w + (rp * 0.5 + (grain.rg - 0.5) * 0.025 * dry), dry * 3.4);
+          float glance = 0.1 + 0.9 * pow(1.0 - saturate(dot(normalize(vViewPosition), viewMatrix[1].xyz)), 4.0);
+          float back = max(wet, damp) * uMirrorOn;
+          reflectedLight.indirectSpecular = reflectedLight.indirectSpecular * (1.0 - image.a * back) + min(image.rgb, vec3(3.0)) * back * glance;
+        }`);
   };
   return m;
 }
@@ -468,7 +480,7 @@ export class Rooftop {
     parts.push(part(cyl(0.09, 0.09, 12, 8), STEEL, { pos: [20.7, 0.12, -10], rot: [Math.PI / 2, 0, 0] }));
     const solid = solidMaterial();
     const fixed = new THREE.Mesh(merge(parts), solid);
-    fixed.castShadow = fixed.receiveShadow = true;
+    reflected(fixed).castShadow = fixed.receiveShadow = true;
 
     const blades = [0, 1, 2, 3, 4].map((i) =>
       part(box(0.9, 0.03, 0.26), 0x0a0d0f, { pos: [Math.cos(i * 1.2566) * 0.5, 0, -Math.sin(i * 1.2566) * 0.5], rot: [0.4, i * 1.2566, 0] }),
@@ -511,7 +523,7 @@ export class Rooftop {
     ]);
     const place = (kind: Prop["kind"], g: THREE.BufferGeometry, x: number, z: number, y: number, r: number, mass: number) => {
       const mesh = new THREE.Mesh(g, solid);
-      mesh.castShadow = true;
+      reflected(mesh).castShadow = true;
       this.group.add(mesh);
       this.props.push({ kind, home: [x, y, z], mesh, x, y, z, vx: 0, vy: 0, vz: 0, r, spin: Math.random() * 3, tilt: 0, mass });
     };

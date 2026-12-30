@@ -1,5 +1,6 @@
 import * as THREE from "three";
 
+import { reflected } from "./mirror";
 import { box, cyl, damp, glowSprite, merge, part, radialTexture, solidMaterial } from "./parts";
 
 /* Two motorised floodlights on towers at opposite corners of the roof. They
@@ -90,7 +91,7 @@ export class Floodlight {
     );
     this.cone.frustumCulled = false;
     this.cone.position.copy(this.lamp);
-    scene.add(mast, this.head, this.glare, this.spot, this.spot.target, this.cone);
+    scene.add(reflected(mast), reflected(this.head), this.glare, reflected(this.spot), this.spot.target, this.cone);
   }
 
   shadows(size: number) {

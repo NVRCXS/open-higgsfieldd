@@ -190,7 +190,8 @@ export class Powers {
       new THREE.ShaderMaterial({
         uniforms: { uTime: weather.uTime, uK: { value: 0 }, uA: { value: 1 }, uSeed: { value: 0 }, uHot: { value: new THREE.Color() }, uEdge: { value: new THREE.Color() } },
         vertexShader: vertex, fragmentShader: `${HEAD}${fragment}`,
-        blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+        /* Adds light but claims no cover, so a reflection of it lets the sky through. */
+        blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, transparent: true, depthWrite: false, side: THREE.DoubleSide,
       });
     const pool = (n: number, geometry: THREE.BufferGeometry, fragment: string, vertex?: string): Glow[] =>
       Array.from({ length: n }, () => ({ mesh: new THREE.Mesh(geometry, material(fragment, vertex)), age: 1, life: 0 }));

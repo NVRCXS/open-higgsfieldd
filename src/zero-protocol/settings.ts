@@ -16,26 +16,29 @@ export interface Preset {
   rain: number;
   /** How many sizes of glow to add up; 0 is none. */
   bloom: number;
+  /** Reflections in the wet, shade in corners, and focus in finishers. */
+  deep: boolean;
   /** Level of detail for the lead characters and for the rest; 0 is richest. */
   lead: number;
   crowd: number;
 }
 
 export const PRESETS: Record<Quality, Preset> = {
-  performance: { name: "Performance", ratio: 1.1, budget: 0.7, output: 1.6, samples: 4, shadow: 0, rain: 0.35, bloom: 0, lead: 1, crowd: 2 },
-  balanced: { name: "Balanced", ratio: 1.6, budget: 1.3, output: 2, samples: 4, shadow: 512, rain: 0.6, bloom: 3, lead: 0, crowd: 1 },
-  mobile: { name: "Mobile High", ratio: 2, budget: 1.9, output: 3, samples: 4, shadow: 1024, rain: 0.85, bloom: 5, lead: 0, crowd: 1 },
-  medium: { name: "Medium", ratio: 1.3, budget: 2, output: 2, samples: 4, shadow: 512, rain: 0.6, bloom: 3, lead: 1, crowd: 1 },
-  high: { name: "High", ratio: 1.75, budget: 3.7, output: 2, samples: 4, shadow: 1024, rain: 0.85, bloom: 5, lead: 0, crowd: 1 },
-  ultra: { name: "Ultra", ratio: 2.4, budget: 6, output: 3, samples: 4, shadow: 1024, rain: 1, bloom: 5, lead: 0, crowd: 0 },
+  performance: { name: "Performance", ratio: 1.1, budget: 0.7, output: 1.6, samples: 4, shadow: 0, rain: 0.35, bloom: 0, deep: false, lead: 1, crowd: 2 },
+  balanced: { name: "Balanced", ratio: 1.6, budget: 1.3, output: 2, samples: 4, shadow: 512, rain: 0.6, bloom: 3, deep: false, lead: 0, crowd: 1 },
+  mobile: { name: "Mobile High", ratio: 2, budget: 1.9, output: 3, samples: 4, shadow: 1024, rain: 0.85, bloom: 5, deep: true, lead: 0, crowd: 1 },
+  medium: { name: "Medium", ratio: 1.3, budget: 2, output: 2, samples: 4, shadow: 512, rain: 0.6, bloom: 3, deep: false, lead: 1, crowd: 1 },
+  high: { name: "High", ratio: 1.75, budget: 3.7, output: 2, samples: 4, shadow: 1024, rain: 0.85, bloom: 5, deep: true, lead: 0, crowd: 1 },
+  ultra: { name: "Ultra", ratio: 2.4, budget: 6, output: 3, samples: 4, shadow: 1024, rain: 1, bloom: 5, deep: true, lead: 0, crowd: 0 },
 };
 
-/** What Automatic moves along, richest first: a preset and a share of its
-    resolution. Resolution goes first, since it costs most and shows least. */
-export type Rung = [quality: Quality, scale: number];
+/** What Automatic moves along, richest first: a preset, a share of its
+    resolution, and whether it goes without `deep`. That goes first: it is the
+    costliest thing a phone can do without. */
+export type Rung = [quality: Quality, scale: number, plain?: boolean];
 export const RUNGS: Record<"touch" | "desk", { start: number; rungs: Rung[] }> = {
-  touch: { start: 0, rungs: [["mobile", 1], ["mobile", 0.88], ["balanced", 1], ["balanced", 0.85], ["performance", 1], ["performance", 0.8]] },
-  desk: { start: 1, rungs: [["ultra", 1], ["high", 1], ["high", 0.85], ["medium", 1], ["medium", 0.8], ["performance", 1], ["performance", 0.8]] },
+  touch: { start: 0, rungs: [["mobile", 1], ["mobile", 1, true], ["mobile", 0.88, true], ["balanced", 1], ["balanced", 0.85], ["performance", 1], ["performance", 0.8]] },
+  desk: { start: 1, rungs: [["ultra", 1], ["high", 1], ["high", 1, true], ["high", 0.85, true], ["medium", 1], ["medium", 0.8], ["performance", 1], ["performance", 0.8]] },
 };
 
 /** Scene pixels per CSS pixel for a screen of this size. */
