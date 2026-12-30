@@ -2058,6 +2058,7 @@ export class Game {
     const at = new THREE.Vector3(prop.x, 0.7, prop.z);
     prop.y = -100;
     prop.mesh.visible = false;
+    this.fx.smoke(at.x, at.y, at.z, 12, 1.5, 4, 1);
     this.fx.burst(at, 60, 11, 0xff8a2a, 0.24);
     this.fx.burst(at, 40, 6, 0xffe0a0, 0.16);
     this.fx.ring(tmp.set(at.x, 0.06, at.z), 5, 0xffa648, 0.5);

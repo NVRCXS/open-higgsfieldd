@@ -1,5 +1,6 @@
 import * as THREE from "three";
 
+import { mulberry } from "./city";
 import type { Weather } from "./city";
 
 /* Pools allocated once. Rain, splashes, sparks and glass are all animated in
@@ -95,6 +96,10 @@ const SHARDS = 260;
 const RINGS = 8;
 const STREAKS = 150;
 const CRACKS = 6;
+const PUFFS = 56;
+/** Smoke rolls its own dice. The fight's are counted: one draw more here and
+    every enemy would choose differently. */
+const chance = mulberry(77);
 
 /** Broken concrete seen from above: a crushed heart and jagged arms. */
 function crackTexture() {
@@ -158,7 +163,10 @@ export class Effects {
   private readonly uniforms: Record<string, THREE.IUniform>;
   private readonly rainMesh: THREE.Mesh;
   private readonly clock: Weather["uTime"];
-  private readonly sparks: { g: THREE.BufferGeometry; next: number };
+  private readonly sparks: { g: THREE.InstancedBufferGeometry; next: number };
+  private readonly smokes: { g: THREE.InstancedBufferGeometry; next: number };
+  /** Share of smoke and rain to draw. */
+  private share = 1;
   private readonly shards: { g: THREE.InstancedBufferGeometry; next: number };
   private readonly streaks: { g: THREE.InstancedBufferGeometry; next: number };
   private readonly cracks: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[] = [];
@@ -182,33 +190,95 @@ export class Effects {
         g.setAttribute(name, a);
       }
     };
-    const pg = new THREE.BufferGeometry();
-    pool(pg, SPARKS, { position: 3, vel: 3, tone: 3, born: 1, life: 1, size: 1 }, false);
-    const points = new THREE.Points(
+    const card = new THREE.PlaneGeometry(1, 1);
+    const cards = () => {
+      const g = new THREE.InstancedBufferGeometry();
+      g.index = card.index;
+      g.setAttribute("position", card.attributes.position);
+      return g;
+    };
+    const pg = cards();
+    pool(pg, SPARKS, { origin: 3, vel: 3, tone: 3, born: 1, life: 1, size: 1 }, true);
+    pg.instanceCount = SPARKS;
+    const sparks = new THREE.Mesh(
       pg,
       new THREE.ShaderMaterial({
         uniforms: this.uniforms,
+        /* A spark is a short streak along its own path, and skips once off the roof. */
         vertexShader: /* glsl */ `
-          attribute vec3 vel; attribute vec3 tone; attribute float born; attribute float life; attribute float size;
-          uniform float uTime; varying vec3 vC; varying float vA;
+          attribute vec3 origin; attribute vec3 vel; attribute vec3 tone; attribute float born; attribute float life; attribute float size;
+          uniform float uTime; varying vec3 vC; varying float vA; varying vec2 vP;
+          vec3 path(float t) {
+            vec3 p = origin + vel * (1.0 - exp(-t * 2.5)) / 2.5; p.y -= 4.2 * t * t;
+            if (p.y < 0.03) p.y = 0.03 + (0.03 - p.y) * 0.32;
+            return p;
+          }
           void main() {
             float t = uTime - born; float k = t / max(life, 0.001);
-            vec3 p = position + vel * (1.0 - exp(-t * 2.5)) / 2.5; p.y = max(0.03, p.y - 4.2 * t * t);
-            vC = tone; vA = k >= 0.0 && k < 1.0 ? 1.0 - k * k : 0.0;
-            vec4 mv = viewMatrix * vec4(p, 1.0);
+            vP = position.xy * 2.0;
+            vA = k >= 0.0 && k < 1.0 ? 1.0 - k * k : 0.0;
+            /* Bright metal starts white and cools; water keeps its colour. */
+            float hot = smoothstep(0.25, 0.7, tone.r - tone.b);
+            vC = mix(tone, mix(vec3(2.6, 1.7, 0.8), tone * vec3(1.5, 0.75, 0.4), smoothstep(0.0, 0.4, k)), hot);
+            vec4 a = viewMatrix * vec4(path(t), 1.0), b = viewMatrix * vec4(path(max(0.0, t - mix(0.012, 0.055, hot))), 1.0);
+            vec2 along = a.xy - b.xy; float len = length(along); float wide = mix(size, min(size * 0.5, 0.035) + size * 0.06, hot) * (1.0 - k * 0.5);
+            along = len > 1e-4 ? along / len : vec2(0.0, 1.0);
+            vec4 mv = mix(b, a, position.y + 0.5);
+            mv.xy += (along * position.y + vec2(-along.y, along.x) * position.x) * wide;
             gl_Position = vA > 0.0 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0);
-            gl_PointSize = size * (1.0 - k * 0.5) * projectionMatrix[1][1] * 420.0 / max(0.5, -mv.z);
           }`,
         fragmentShader: /* glsl */ `
-          varying vec3 vC; varying float vA;
+          varying vec3 vC; varying float vA; varying vec2 vP;
           void main() {
-            float d = length(gl_PointCoord - 0.5) * 2.0;
-            gl_FragColor = vec4(vC * pow(max(0.0, 1.0 - d), 1.6) * vA * 2.0, 1.0); ${OUTPUT} }`,
-        blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
+            float d = length(vP * vec2(1.0, 0.92));
+            gl_FragColor = vec4(vC * pow(max(0.0, 1.0 - d), 1.6) * vA * 2.2, 1.0); ${OUTPUT} }`,
+        blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide,
       }),
     );
-    points.frustumCulled = false;
+    sparks.frustumCulled = false;
     this.sparks = { g: pg, next: 0 };
+
+    const mg = cards();
+    pool(mg, PUFFS, { origin: 3, vel: 3, born: 1, life: 1, size: 1, fire: 1 }, true);
+    mg.instanceCount = PUFFS;
+    const smoke = new THREE.Mesh(
+      mg,
+      new THREE.ShaderMaterial({
+        uniforms: this.uniforms,
+        vertexShader: /* glsl */ `
+          attribute vec3 origin; attribute vec3 vel; attribute float born; attribute float life; attribute float size; attribute float fire;
+          uniform float uTime; varying vec2 vP; varying float vK; varying float vSeed; varying float vFire; varying float vY;
+          void main() {
+            float t = uTime - born; vK = t / max(life, 0.001); vSeed = fract(born * 7.13 + size * 3.7) * 40.0; vFire = fire; vP = position.xy * 2.0;
+            vec3 p = origin + vel * (1.0 - exp(-t * 2.8)) / 2.8 + vec3(0.5, 0.0, 0.18) * t * t * 0.35;
+            p.y += t * 0.32;
+            float wide = size * (0.35 + 1.0 * (1.0 - exp(-t * 2.6)));
+            vec4 mv = viewMatrix * vec4(p, 1.0);
+            mv.xy += position.xy * wide;
+            vY = p.y + position.y * wide;
+            gl_Position = vK >= 0.0 && vK < 1.0 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0);
+          }`,
+        fragmentShader: /* glsl */ `
+          varying vec2 vP; varying float vK; varying float vSeed; varying float vFire; varying float vY;
+          float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+          float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+            return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+          void main() {
+            float d = dot(vP, vP);
+            if (d > 1.0) discard;
+            float n = noise(vP * 1.9 + vSeed + vK) * 0.62 + noise(vP * 4.3 - vSeed) * 0.38;
+            /* Eaten away from the thin parts as it ages, not simply faded. */
+            float body = smoothstep(0.12 + vK * 0.62, 0.5 + vK * 0.55, n + (1.0 - d) * 0.45);
+            float a = body * min(1.0, (1.0 - d) * 1.7) * (1.0 - vK * vK) * mix(0.56, 0.85, vFire) * smoothstep(-0.05, 0.3, vY);
+            vec3 c = mix(vec3(0.06, 0.075, 0.105), vec3(0.27, 0.29, 0.33), clamp(0.5 + vP.y * 0.4 + (n - 0.5), 0.0, 1.0));
+            c *= mix(vec3(1.0), vec3(0.8, 0.42, 0.2), vFire * (1.0 - vK));
+            c += vec3(1.0, 0.24, 0.03) * vFire * pow(max(0.0, 1.0 - vK * 1.9), 1.5) * n * n * 4.2;
+            gl_FragColor = vec4(c, a); ${OUTPUT} }`,
+        transparent: true, depthWrite: false,
+      }),
+    );
+    smoke.frustumCulled = false;
+    this.smokes = { g: mg, next: 0 };
 
     const sg = new THREE.InstancedBufferGeometry();
     sg.setAttribute("position", new THREE.Float32BufferAttribute([-0.5, -0.4, 0, 0.5, -0.3, 0, 0.05, 0.6, 0], 3));
@@ -243,7 +313,7 @@ export class Effects {
     );
     shardMesh.frustumCulled = false;
     this.shards = { g: sg, next: 0 };
-    this.group.add(points, shardMesh);
+    this.group.add(smoke, sparks, shardMesh);
 
     const wg = new THREE.InstancedBufferGeometry();
     const strip = new THREE.PlaneGeometry(1, 1, 14, 1).translate(0.5, 0, 0);
@@ -312,14 +382,33 @@ export class Effects {
       this.sparks.next = (i + 1) % SPARKS;
       dir.set(Math.random() - 0.5, Math.random() - 0.15, Math.random() - 0.5).normalize().multiplyScalar(speed * (0.4 + Math.random()));
       if (bias) dir.addScaledVector(bias, speed * 0.8);
-      a.position.setXYZ(i, at.x, at.y, at.z);
+      a.origin.setXYZ(i, at.x, at.y, at.z);
       a.vel.setXYZ(i, dir.x, dir.y, dir.z);
       a.tone.setXYZ(i, tint.r, tint.g, tint.b);
       a.born.setX(i, this.clock.value);
       a.life.setX(i, 0.3 + Math.random() * 0.45);
       a.size.setX(i, size * (0.6 + Math.random() * 0.8));
     }
-    for (const name of ["position", "vel", "tone", "born", "life", "size"]) a[name].needsUpdate = true;
+    for (const name of ["origin", "vel", "tone", "born", "life", "size"]) a[name].needsUpdate = true;
+  }
+
+  /** Dust or smoke rolling out along the roof; `fire` 0..1 lights it from within. */
+  smoke(x: number, y: number, z: number, count: number, size: number, speed: number, fire = 0) {
+    const a = this.smokes.g.attributes as Record<string, THREE.InstancedBufferAttribute>;
+    count = Math.ceil(count * this.share);
+    for (let k = 0; k < count; k++) {
+      const i = this.smokes.next;
+      this.smokes.next = (i + 1) % PUFFS;
+      const turn = (k + chance()) * (6.283 / count);
+      const out = speed * (0.6 + chance() * 0.7);
+      a.origin.setXYZ(i, x + Math.cos(turn) * size * 0.2, y + size * 0.16, z + Math.sin(turn) * size * 0.2);
+      a.vel.setXYZ(i, Math.cos(turn) * out, speed * (0.22 + fire * 0.7) * chance() + fire * 0.5, Math.sin(turn) * out);
+      a.born.setX(i, this.clock.value);
+      a.life.setX(i, 0.7 + chance() * 0.8);
+      a.size.setX(i, size * (0.7 + chance() * 0.6));
+      a.fire.setX(i, fire);
+    }
+    for (const name of ["origin", "vel", "born", "life", "size", "fire"]) a[name].needsUpdate = true;
   }
 
   shatter(x: number, z: number, hx: number, hz: number, height: number, vx: number, vz: number) {
@@ -345,6 +434,7 @@ export class Effects {
     m.scale.setScalar(size);
     m.material.opacity = 1.6;
     m.visible = true;
+    this.smoke(x, 0, z, Math.round(4 + size * 1.6), 0.6 + size * 0.28, 1.6 + size * 0.9);
   }
 
   /** Chips of concrete, thrown up and out. */
@@ -397,8 +487,9 @@ export class Effects {
     r.mesh.visible = true;
   }
 
-  /** Share of the raindrops to draw, for devices that need the fill rate back. */
+  /** Share of the rain and smoke to draw, for devices that need the fill rate back. */
   thin(share: number) {
+    this.share = share;
     const g = this.rainMesh.geometry;
     g.setDrawRange(0, Math.floor((g.attributes.position.count * share) / 3) * 3);
   }

@@ -23,16 +23,25 @@ export function createWeather(): Weather {
 /* Three only expands an include that starts its own line. */
 const OUTPUT = "\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n";
 
+/** The air at the skyline, by direction. Sky and far towers share it, so the
+    city melts into the night instead of stopping. */
+const AIR = /* glsl */ `
+  vec3 zpAir(vec3 d) {
+    return mix(vec3(0.045, 0.085, 0.165), vec3(0.15, 0.09, 0.062), smoothstep(0.35, 1.0, sin(atan(d.x, d.z) * 2.0 + 0.8))) * 1.1;
+  }`;
+
 const TOWER_VERTEX = /* glsl */ `
-  attribute vec4 tint;
+  attribute vec4 tint; attribute vec2 cut;
   varying vec3 vLocal; varying vec3 vN; varying vec3 vW;
   flat varying vec3 vSize; flat varying vec4 vTint;
   void main() {
     vSize = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
-    vLocal = position * vSize;
+    /* Some towers have their corners taken off, by up to six metres. */
+    float corner = vSize.x < 12.0 ? 0.0 : max(0.0, fract(tint.a * 17.3) - 0.45) * 11.0;
+    vLocal = position * vSize - vec3(cut.x, 0.0, cut.y) * corner;
     vN = normal;
     vTint = tint;
-    vec4 w = modelMatrix * instanceMatrix * vec4(position, 1.0);
+    vec4 w = modelMatrix * instanceMatrix * vec4(vLocal / vSize, 1.0);
     vW = w.xyz;
     gl_Position = projectionMatrix * viewMatrix * w;
   }`;
@@ -42,51 +51,119 @@ const TOWER_FRAGMENT = /* glsl */ `
   varying vec3 vLocal; varying vec3 vN; varying vec3 vW;
   flat varying vec3 vSize; flat varying vec4 vTint;
   float hash(vec2 p) { p = fract(p * vec2(0.1031, 0.1137)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x * 7.31); }
+  ${AIR}
   void main() {
-    vec3 an = abs(vN);
-    vec3 col = vec3(0.006, 0.010, 0.013);
-    if (an.y < 0.5) {
-      float u = an.x > 0.5 ? vLocal.z : vLocal.x;
-      float width = an.x > 0.5 ? vSize.z : vSize.x;
+    vec3 n = normalize(vN);
+    vec3 look = vW - cameraPosition;
+    float d = length(look);
+    look /= d;
+    float down = vSize.y * 0.5 - vLocal.y;
+    /* Moonlight picks one side of every block out from the next. */
+    vec3 col = vec3(0.007, 0.011, 0.017) + vec3(0.012, 0.021, 0.04) * max(0.0, dot(n, vec3(-0.55, 0.5, -0.67)));
+    if (vSize.x < 1.4) {
+      /* A mast, with a warning light that breathes. */
+      col += vec3(1.0, 0.07, 0.03) * 3.2 * smoothstep(1.7, 1.2, down) * pow(0.5 + 0.5 * sin(uTime * 2.1 + vTint.a * 40.0), 6.0);
+    } else if (vSize.x < 12.0) {
+      /* Plant on the roof: louvres, and now and then a work lamp. */
+      col *= 0.75 + 0.5 * step(0.5, fract(vLocal.y * 1.3));
+      col += vec3(1.0, 0.72, 0.4) * 0.5 * step(0.7, vTint.a) * smoothstep(0.35, 0.1, abs(down - 1.0)) * step(abs(n.y), 0.5);
+    } else if (abs(n.y) < 0.5) {
+      float u = dot(vLocal.xz, vec2(-n.z, n.x));
+      float width = abs(n.x) > 0.5 ? vSize.z : vSize.x;
       /* Whole steps only: the hash turns the least wobble in a varying into static. */
-      float seed = vTint.a * 91.7 + step(0.5, an.x) * 13.0 + step(0.0, vN.x + vN.z) * 5.0;
-      vec2 pitch = mix(vec2(1.7, 3.1), vec2(3.4, 3.3), step(0.6, vTint.a));
+      float seed = vTint.a * 91.7 + floor(n.x * 2.0 + 0.5) * 13.0 + floor(n.z * 2.0 + 0.5) * 5.0;
+      /* Four ways to build a wall: punched holes, ribbons of glass, fins, and curtain wall. */
+      float style = floor(vTint.a * 3.999);
+      vec2 pitch = style < 0.5 ? vec2(1.9, 3.2) : style < 1.5 ? vec2(5.2, 3.5) : style < 2.5 ? vec2(1.35, 3.8) : vec2(3.2, 3.4);
+      vec2 gap = style < 0.5 ? vec2(0.2, 0.26) : style < 1.5 ? vec2(0.025, 0.3) : style < 2.5 ? vec2(0.24, 0.07) : vec2(0.06, 0.08);
       vec2 uv = vec2(u, vLocal.y) / pitch;
       vec2 cell = floor(uv); vec2 f = fract(uv);
       vec2 aa = fwidth(uv) * 1.2;
-      float win = smoothstep(0.14 - aa.x, 0.14 + aa.x, f.x) * smoothstep(0.14 - aa.x, 0.14 + aa.x, 1.0 - f.x)
-                * smoothstep(0.24 - aa.y, 0.24 + aa.y, f.y) * smoothstep(0.24 - aa.y, 0.24 + aa.y, 1.0 - f.y);
+      vec2 pane2 = smoothstep(gap - aa, gap + aa, f) * smoothstep(gap - aa, gap + aa, 1.0 - f);
       float far = clamp(max(aa.x, aa.y) - 0.25, 0.0, 1.0);
-      win = mix(win, 0.4, far);
+      float win = mix(pane2.x * pane2.y, (1.0 - 2.0 * gap.x) * (1.0 - 2.0 * gap.y), far);
+      /* The top storeys are machinery: no windows. */
+      float roomy = smoothstep(4.6, 5.0, down);
+      win *= roomy;
       float h = hash(cell + seed);
-      float floorLit = step(0.86, hash(vec2(cell.y, seed + 4.0)));
+      float floorLit = step(0.88, hash(vec2(cell.y, seed + 4.0)));
       /* Most of the city is asleep, whole floors at a time. */
       float awake = step(0.42, hash(vec2(floor(cell.y / 5.0), seed + 9.0)));
-      float lit = max(step(0.74, h) * (0.25 + 0.75 * awake), floorLit * 0.8);
-      lit *= 0.35 + 0.65 * hash(cell * 1.7 + seed + 2.0);
-      vec3 warm = vec3(1.0, 0.74, 0.42); vec3 cool = vec3(0.66, 0.78, 0.86);
+      float lit = max(step(0.76, h) * (0.25 + 0.75 * awake), floorLit * 0.8);
+      lit *= 0.3 + 0.7 * hash(cell * 1.7 + seed + 2.0);
+      /* Lamps hang from the ceiling, so a lit room is brighter at the top. */
+      lit *= mix(0.62 + 0.6 * f.y, 0.92, far);
+      vec3 warm = vec3(1.0, 0.72, 0.4); vec3 cool = vec3(0.62, 0.78, 0.9);
       vec3 pane = mix(warm, cool, step(0.66, hash(cell.yy * 0.37 + seed)));
       pane = mix(pane, vTint.rgb, step(0.985, h));
-      col += pane * win * lit * 0.62;
+      col += pane * win * lit * 0.66;
+      /* Dark glass gives back the sky, more so at a glance. */
+      float glance = pow(1.0 - abs(dot(n, look)), 3.0);
+      col += zpAir(reflect(look, n)) * win * (1.0 - min(lit * 2.0, 1.0)) * (0.1 + 0.75 * glance);
+      /* Floor slabs and piers stand proud and catch a little of it too. */
+      col += vec3(0.006, 0.009, 0.015) * (1.0 - win);
       float edge = width * 0.5 - abs(u);
-      float strip = smoothstep(0.7 + aa.x * pitch.x, 0.3, edge) * step(0.93, fract(vTint.a * 7.3));
+      float strip = smoothstep(0.7 + aa.x * pitch.x, 0.3, edge) * step(0.93, fract(vTint.a * 7.3)) * step(0.9, max(abs(n.x), abs(n.z)));
       col += vTint.rgb * strip * (0.9 + 0.25 * sin(uTime * 1.5 + vTint.a * 40.0 + vLocal.y * 0.05));
-      col += vTint.rgb * smoothstep(1.6, 0.0, vSize.y * 0.5 - vLocal.y) * step(0.88, fract(vTint.a * 13.7)) * 0.6;
+      col += vTint.rgb * smoothstep(1.6, 0.0, down) * step(0.88, fract(vTint.a * 13.7)) * 0.6;
+      /* Uplights wash the blank storeys of a few. */
+      col += vTint.rgb * 0.13 * (1.0 - roomy) * step(0.78, fract(vTint.a * 29.1)) * pow(clamp(down / 4.8, 0.0, 1.0), 2.0);
     } else {
       col += vTint.rgb * 0.02;
     }
-    col += vec3(0.25, 0.34, 0.38) * uFlash * (0.2 + 0.3 * an.x);
-    float d = distance(vW, cameraPosition);
-    float haze = 1.0 - exp(-d * d * 0.0000030);
+    col += vec3(0.25, 0.34, 0.38) * uFlash * (0.2 + 0.3 * abs(n.x));
+    /* Haze thickens with distance and pools between the towers in slow banks. */
+    float bank = 0.8 + 0.2 * sin(vW.x * 0.013 + uTime * 0.05) * sin(vW.z * 0.011 - uTime * 0.04 + vW.y * 0.02);
+    float haze = 1.0 - exp(-max(0.0, d - 90.0) * 0.0023 * bank * exp(-max(vW.y + 30.0, -60.0) * 0.0075));
     float low = smoothstep(20.0, -240.0, vW.y);
-    vec3 fog = uFog * (1.0 + uFlash * 5.0) + vec3(0.088, 0.066, 0.046) * low;
-    gl_FragColor = vec4(mix(col, fog, clamp(haze + low * 0.32, 0.0, 0.94)), 1.0);
+    vec3 fog = (uFog + zpAir(look) * 0.62) * (1.0 + uFlash * 5.0) + vec3(0.088, 0.066, 0.046) * low;
+    gl_FragColor = vec4(mix(col, fog, clamp(haze + low * 0.32, 0.0, 0.95)), 1.0);
     ${OUTPUT}
   }`;
+
+/** A block with eight sides: four broad, and four that open when its corners
+    are cut. `cut` says which way each point gives. */
+function towerGeometry() {
+  const position: number[] = [];
+  const normal: number[] = [];
+  const cut: number[] = [];
+  const index: number[] = [];
+  const r = Math.SQRT1_2;
+  /* Each corner twice, once for either face it borders. */
+  const ring = [[1, 1, 1, 0], [1, 1, 0, 1], [-1, 1, 0, 1], [-1, 1, 1, 0], [-1, -1, 1, 0], [-1, -1, 0, 1], [1, -1, 0, 1], [1, -1, 1, 0]];
+  const face = (a: number[], b: number[], nx: number, nz: number) => {
+    const at = position.length / 3;
+    for (const y of [-0.5, 0.5]) for (const [x, z, gz, gx] of [a, b]) {
+      position.push(x / 2, y, z / 2);
+      normal.push(nx, 0, nz);
+      cut.push(x * gx, z * gz);
+    }
+    index.push(at, at + 2, at + 1, at + 1, at + 2, at + 3);
+  };
+  ring.forEach((a, i) => {
+    const b = ring[(i + 1) % 8];
+    const [x, z] = [a[0] + b[0], a[1] + b[1]];
+    const same = x !== 0 && z !== 0;
+    face(a, b, same ? Math.sign(x) * r : Math.sign(x), same ? Math.sign(z) * r : Math.sign(z));
+  });
+  const top = position.length / 3;
+  for (const [x, z, gz, gx] of ring) {
+    position.push(x / 2, 0.5, z / 2);
+    normal.push(0, 1, 0);
+    cut.push(x * gx, z * gz);
+  }
+  for (let i = 1; i < 7; i++) index.push(top, top + i + 1, top + i);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(normal, 3));
+  g.setAttribute("cut", new THREE.Float32BufferAttribute(cut, 2));
+  return g.setIndex(index);
+}
 
 const SKY_FRAGMENT = /* glsl */ `
   uniform float uTime; uniform float uFlash; uniform vec3 uFog;
   varying vec3 vDir;
+  ${AIR}
   float hash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
   float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
@@ -95,9 +172,8 @@ const SKY_FRAGMENT = /* glsl */ `
     float up = max(d.y, 0.0);
     vec2 uv = d.xz / (up + 0.22) * 1.6 + uTime * vec2(0.012, 0.006);
     float c = noise(uv) * 0.55 + noise(uv * 2.3 + 7.0) * 0.3 + noise(uv * 5.1) * 0.15;
-    vec3 glow = mix(vec3(0.045, 0.085, 0.165), vec3(0.15, 0.09, 0.062), smoothstep(0.35, 1.0, sin(atan(d.x, d.z) * 2.0 + 0.8)));
     vec3 col = mix(uFog, vec3(0.008, 0.013, 0.018), smoothstep(0.0, 0.6, up));
-    col += glow * exp(-up * 7.0) * 1.1;
+    col += zpAir(d) * exp(-up * 7.0);
     col += vec3(0.017, 0.026, 0.028) * smoothstep(0.35, 0.85, c);
     col += vec3(0.5, 0.62, 0.7) * uFlash * smoothstep(0.3, 0.9, c) * (0.35 + 0.65 * exp(-up * 2.0));
     gl_FragColor = vec4(col, 1.0);
@@ -190,7 +266,7 @@ function signMesh(random: () => number) {
   );
 }
 
-function mulberry(seed: number) {
+export function mulberry(seed: number) {
   return () => {
     seed = (seed + 0x6d2b79f5) | 0;
     let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -223,14 +299,26 @@ export class City {
     const material = new THREE.ShaderMaterial({ vertexShader: TOWER_VERTEX, fragmentShader: TOWER_FRAGMENT, uniforms });
     const SECTORS = 12;
     const sectors: { matrix: THREE.Matrix4; tint: number[] }[][] = Array.from({ length: SECTORS }, () => []);
-    const add = (x: number, z: number, w: number, d: number, top: number) => {
-      const h = top - STREET;
-      const c = new THREE.Color(SIGNAGE[Math.floor(random() * SIGNAGE.length)]);
+    const add = (x: number, z: number, w: number, d: number, top: number, foot = STREET) => {
+      const h = top - foot;
+      const c = new THREE.Color(SIGNAGE[Math.floor(roll() * SIGNAGE.length)]);
       const sector = Math.floor(((Math.atan2(z, x) + Math.PI) / (Math.PI * 2)) * SECTORS) % SECTORS;
       sectors[sector].push({
-        matrix: new THREE.Matrix4().compose(new THREE.Vector3(x, STREET + h / 2, z), new THREE.Quaternion(), new THREE.Vector3(w, h, d)),
-        tint: [c.r, c.g, c.b, random()],
+        matrix: new THREE.Matrix4().compose(new THREE.Vector3(x, foot + h / 2, z), new THREE.Quaternion(), new THREE.Vector3(w, h, d)),
+        tint: [c.r, c.g, c.b, roll()],
       });
+    };
+    /* What stands on a roof. It has dice of its own, so the towers stay put. */
+    const extra = mulberry(41);
+    let roll = random;
+    const furnish = (x: number, z: number, w: number, d: number, top: number) => {
+      roll = extra;
+      for (let i = Math.floor(extra() * 3); i >= 0; i--) {
+        const size = 3.5 + extra() * 6;
+        add(x + (extra() - 0.5) * (w - 12), z + (extra() - 0.5) * (d - 12), size, 3.5 + extra() * 5, top + 2 + extra() * 4, top);
+      }
+      if (extra() > 0.6) add(x + (extra() - 0.5) * w * 0.4, z + (extra() - 0.5) * d * 0.4, 0.7, 0.7, top + 9 + extra() * 24, top);
+      roll = random;
     };
     for (let gx = -13; gx <= 13; gx++) {
       for (let gz = -13; gz <= 13; gz++) {
@@ -244,10 +332,14 @@ export class City {
         const w = 26 + random() * 14;
         const d = 26 + random() * 14;
         add(x, z, w, d, top);
-        if (random() > 0.45) add(x + (random() - 0.5) * 6, z + (random() - 0.5) * 6, w * 0.6, d * 0.6, top + 10 + random() * 26);
+        if (random() > 0.45) {
+          const [ux, uz, high] = [x + (random() - 0.5) * 6, z + (random() - 0.5) * 6, top + 10 + random() * 26];
+          add(ux, uz, w * 0.6, d * 0.6, high);
+          furnish(ux, uz, w * 0.6, d * 0.6, high);
+        } else furnish(x, z, w, d, top);
       }
     }
-    const towerBox = new THREE.BoxGeometry(1, 1, 1);
+    const towerBox = towerGeometry();
     for (const sector of sectors) {
       const g = towerBox.clone();
       g.setAttribute("tint", new THREE.InstancedBufferAttribute(new Float32Array(sector.flatMap((t) => t.tint)), 4));
