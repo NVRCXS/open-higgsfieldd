@@ -6,11 +6,13 @@ import { Sound } from "./audio";
 import { FOES, loadCast, unpack } from "./cast";
 import type { Cast, Source } from "./cast";
 import { City, createWeather } from "./city";
+import { Contacts } from "./contact";
 import { Effects, Ribbon } from "./effects";
 import { CLIPS, Fighter } from "./fighter";
 import type { ClipName } from "./fighter";
 import { ATTACKS, FINISHERS, PHASE_LINES, repertoire, SCENES, STATS, THROWS } from "./foes";
 import type { Attack, AttackName, Beat, FinisherScript } from "./foes";
+import "./grade";
 import { Hud } from "./hud";
 import { Input } from "./input";
 import type { Action } from "./input";
@@ -173,6 +175,7 @@ export class Game {
   /** How far the world has gone dark behind a great power. */
   private dim = 0;
   private dimFor = 0;
+  private readonly contacts = new Contacts(POOL.length + 1);
   private readonly lamps: Floodlight[];
   private readonly storm = new THREE.DirectionalLight(0xbfdcff, 0);
   private readonly mobile = matchMedia("(pointer: coarse)").matches;
@@ -306,7 +309,7 @@ export class Game {
       throw error;
     }
     const r = this.renderer;
-    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMapping = THREE.CustomToneMapping;
     r.toneMappingExposure = 1.15;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
@@ -333,11 +336,13 @@ export class Game {
     const rimWarm = new THREE.DirectionalLight(0xffb070, 0.95);
     rimWarm.position.set(9, 4, 5);
     this.storm.position.set(-20, 60, -40);
-    this.scene.add(new THREE.HemisphereLight(0x8494a2, 0x1a1613, 0.95), rimCold, rimWarm, this.storm);
+    this.scene.add(new THREE.HemisphereLight(0x7089b0, 0x16141a, 0.95), rimCold, rimWarm, this.storm);
     this.scene.add(this.city.group, this.roof.group, this.fx.group, this.powers.group, this.player.root);
     const ribbon = Ribbon.material();
     this.ribbons = LIMBS.map(() => new Ribbon(ribbon));
-    this.scene.add(...this.ribbons.map((n) => n.mesh));
+    this.scene.add(this.contacts.mesh, ...this.ribbons.map((n) => n.mesh));
+    /* Bones are settled once a frame, in ground(), for prints and picture both. */
+    this.scene.matrixWorldAutoUpdate = false;
     this.lens = new Lens(r);
     this.lamps = [new Floodlight(this.scene, -26, -26, 9.7, 0xdff2ff, 0), new Floodlight(this.scene, 26, 26, 9.7, 0xffe3bd, 40)];
 
@@ -686,7 +691,8 @@ export class Game {
   }
 
   private adapt(elapsed: number) {
-    if (this.state === "paused") return;
+    /* People arriving cost frames that say nothing about the device. */
+    if (this.state === "paused" || this.enemies.length < POOL.length) return;
     const { pace } = this;
     const was = pace.good;
     if (pace.feed(elapsed, this.lull, this.settings.quality !== "auto")) this.dress();
@@ -724,8 +730,9 @@ export class Game {
     this.lamps.forEach((l, i) => {
       const interest = this.state === "menu" ? 0.9 : 0.45 + 0.3 * Math.sin(this.weather.uTime.value * 0.21 + i * 2.6);
       l.update(dt, realDt, spot, clamp01(Math.max(interest, this.drama)), this.camera.position);
-      /* Phones refresh one shadow map per frame, alternating between lamps. */
-      l.spot.shadow.needsUpdate = !this.mobile || (this.frameCount + i) % 2 === 0;
+      /* The lamp on the fight redraws its shadows every frame, or they trail
+         behind the blows. On phones the other one can wait its turn. */
+      l.spot.shadow.needsUpdate = !this.mobile || l.gap(spot) <= this.lamps[1 - i].gap(spot) || this.frameCount % 2 === 0;
     });
     this.roof.update(dt, this.weather.uTime.value);
     this.fx.update(dt, spot, this.gust, this.timeScale);
@@ -733,7 +740,17 @@ export class Game {
     this.sound?.update(this.timeScale, clamp01(this.combo / 25), this.state === "play");
     if (this.state === "play") this.stepHud();
 
+    this.ground();
     this.lens.render(this.scene, this.camera);
+  }
+
+  /** Everything has moved: settle the bones, then set feet on the roof. */
+  private ground() {
+    this.scene.updateMatrixWorld();
+    this.contacts.begin();
+    this.contacts.add(this.player);
+    for (const e of this.enemies) if (e.state !== "gone") this.contacts.add(e.body);
+    this.contacts.end();
   }
 
   private stepHud() {

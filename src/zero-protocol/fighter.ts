@@ -4,7 +4,7 @@ import { personMaterial } from "./cast";
 import type { BoneName, Cast, Model, Role } from "./cast";
 import { blend } from "./motion";
 import type { Motion, MotionBone, Sample } from "./motion";
-import { angleTo, damp, radialTexture } from "./parts";
+import { angleTo, damp } from "./parts";
 
 /** Bones the clips speak of. The rest follow from these. */
 type Posed = "hips" | "spine" | "head" | "armL" | "foreL" | "armR" | "foreR" | "thighL" | "shinL" | "thighR" | "shinR";
@@ -134,7 +134,6 @@ const q1 = new THREE.Quaternion();
 const q2 = new THREE.Quaternion();
 const v1 = new THREE.Vector3();
 const euler = new THREE.Euler();
-let contactShadow: THREE.Texture | undefined;
 
 export class Fighter {
   readonly root = new THREE.Group();
@@ -142,7 +141,6 @@ export class Fighter {
   private readonly pivot = new THREE.Group();
   private readonly bones: Record<BoneName, THREE.Bone>;
   private readonly material: THREE.MeshStandardMaterial;
-  private readonly shadow: THREE.Mesh;
   private clip: Clip | null = null;
   private clipTime = 0;
   private hits: number[] = [];
@@ -228,14 +226,9 @@ export class Fighter {
     mesh.position.y = -0.95;
     this.pivot.position.y = 0.95;
     this.pivot.add(mesh);
-    contactShadow ??= radialTexture([[0, "rgba(0,0,0,.75)"], [0.55, "rgba(0,0,0,.4)"], [1, "rgba(0,0,0,0)"]]);
-    this.shadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.3, 1.3).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ map: contactShadow, transparent: true, depthWrite: false }),
-    );
     this.root.name = `character-${role}`;
     this.root.scale.setScalar(scale);
-    this.root.add(this.pivot, this.shadow);
+    this.root.add(this.pivot);
   }
 
   /** Leaves this very pose behind in somebody else's mesh. */
@@ -403,10 +396,6 @@ export class Fighter {
     this.root.rotation.y = this.yaw + this.spin;
     this.pivot.rotation.set(this.flip + this.surge, 0, this.roll - this.bank);
     this.pivot.position.y = 0.95 + this.y / this.scale;
-    this.shadow.position.y = 0.02;
-    this.shadow.visible = this.y > -0.7 && this.y < 5;
-    this.shadow.scale.setScalar(1 + Math.max(0, this.y) * 0.3);
-
     this.flash = Math.max(0, this.flash - dt * 9);
     this.material.emissive.setRGB(this.flash * 0.022, this.flash * 0.018, this.flash * 0.012);
   }

@@ -26,6 +26,7 @@ export class Pace {
   private wobble = 0;
   private last = 0;
   private steady = 0;
+  private doubt = 0;
   private useless = 0;
   private climbing = false;
   /** How slow it was when we last cut something. */
@@ -94,6 +95,7 @@ export class Pace {
     }
     const slow = mean > target * 1.08 || late > 0.1 || wobble > target * 0.4;
     if (!slow) {
+      this.doubt = 0;
       this.good = this.rung;
       this.useless = 0;
       this.climbing = false;
@@ -102,6 +104,9 @@ export class Pace {
       return this.move(this.rung - 1);
     }
     this.steady = 0;
+    /* One bad moment is a hitch. Two running, or one dreadful, is the device. */
+    if (mean < target * 1.7 && ++this.doubt < 2) return false;
+    this.doubt = 0;
     if (this.climbing) {
       this.climbing = false;
       this.failed[this.rung]++;

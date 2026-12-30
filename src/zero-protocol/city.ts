@@ -7,7 +7,7 @@ import { box, clamp01, glowSprite, merge, part, radialTexture, solidMaterial } f
    the ones behind the camera. */
 
 export const STREET = -260;
-const FOG = new THREE.Color(0x10141a);
+const FOG = new THREE.Color(0x0d1524);
 
 /** Uniform objects shared by every custom material; writing one updates all. */
 export interface Weather {
@@ -95,7 +95,7 @@ const SKY_FRAGMENT = /* glsl */ `
     float up = max(d.y, 0.0);
     vec2 uv = d.xz / (up + 0.22) * 1.6 + uTime * vec2(0.012, 0.006);
     float c = noise(uv) * 0.55 + noise(uv * 2.3 + 7.0) * 0.3 + noise(uv * 5.1) * 0.15;
-    vec3 glow = mix(vec3(0.085, 0.092, 0.105), vec3(0.17, 0.105, 0.062), 0.5 + 0.5 * sin(atan(d.x, d.z) * 2.0 + 0.8));
+    vec3 glow = mix(vec3(0.045, 0.085, 0.165), vec3(0.15, 0.09, 0.062), smoothstep(0.35, 1.0, sin(atan(d.x, d.z) * 2.0 + 0.8)));
     vec3 col = mix(uFog, vec3(0.008, 0.013, 0.018), smoothstep(0.0, 0.6, up));
     col += glow * exp(-up * 7.0) * 1.1;
     col += vec3(0.017, 0.026, 0.028) * smoothstep(0.35, 0.85, c);

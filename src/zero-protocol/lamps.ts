@@ -72,7 +72,8 @@ export class Floodlight {
     this.spot.shadow.camera.near = 3;
     this.spot.shadow.camera.far = 75;
     this.spot.shadow.bias = -0.0008;
-    this.spot.shadow.normalBias = 0.04;
+    this.spot.shadow.normalBias = 0.035;
+    this.spot.shadow.radius = 1.9;
     this.spot.shadow.autoUpdate = false;
 
     this.cone = new THREE.Mesh(
@@ -99,6 +100,11 @@ export class Floodlight {
     this.spot.shadow.map?.dispose();
     this.spot.shadow.map = null;
     this.spot.shadow.needsUpdate = true;
+  }
+
+  /** How far the beam is from a place on the roof. */
+  gap(at: THREE.Vector3) {
+    return Math.hypot(this.aim.x - at.x, this.aim.z - at.z);
   }
 
   /** `attention` 0..1 pulls the lamp from its own sweep onto the focus point. */

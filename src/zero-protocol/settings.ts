@@ -22,7 +22,7 @@ export interface Preset {
 }
 
 export const PRESETS: Record<Quality, Preset> = {
-  performance: { name: "Performance", ratio: 1.1, budget: 0.7, output: 1.6, samples: 2, shadow: 0, rain: 0.35, bloom: 0, lead: 1, crowd: 2 },
+  performance: { name: "Performance", ratio: 1.1, budget: 0.7, output: 1.6, samples: 4, shadow: 0, rain: 0.35, bloom: 0, lead: 1, crowd: 2 },
   balanced: { name: "Balanced", ratio: 1.6, budget: 1.3, output: 2, samples: 4, shadow: 512, rain: 0.6, bloom: 3, lead: 0, crowd: 1 },
   mobile: { name: "Mobile High", ratio: 2, budget: 1.9, output: 3, samples: 4, shadow: 1024, rain: 0.85, bloom: 5, lead: 0, crowd: 1 },
   medium: { name: "Medium", ratio: 1.3, budget: 2, output: 2, samples: 4, shadow: 512, rain: 0.6, bloom: 3, lead: 1, crowd: 1 },

@@ -238,6 +238,11 @@ test("uneven frames count as slow even when the average is fine", () => {
   assert.ok(new Pace(6, 99, 1 / 60).rung === 5);
 });
 
+test("a single hitch does not cost picture quality", () => {
+  const pace = new Pace(6, 0, 1 / 60);
+  assert.deepEqual(drive(pace, 60, (rung, t, i) => (i % 400 > 390 ? 0.06 : 1 / 60)), []);
+});
+
 test("a pause or hidden tab is not mistaken for a slow device", () => {
   const pace = new Pace(6, 0, 1 / 60);
   assert.deepEqual(drive(pace, 30, (rung, t, i) => (i % 50 ? 1 / 60 : 3)), []);

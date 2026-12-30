@@ -59,33 +59,6 @@ function floorAlbedo(size: number) {
     ctx.lineTo(size, at(v));
     ctx.stroke();
   }
-  /* Kairos Tower's emblem: a ring, a slashed zero and a dashed walkway. */
-  const cx = at(0);
-  const cz = at(-4);
-  ctx.fillStyle = "rgba(18,26,27,.6)";
-  ctx.beginPath();
-  ctx.arc(cx, cz, 9.4 * s, 0, 7);
-  ctx.fill();
-  ctx.strokeStyle = "#9aa29a";
-  ctx.lineWidth = 0.42 * s;
-  ctx.beginPath();
-  ctx.arc(cx, cz, 8.8 * s, 0, 7);
-  ctx.stroke();
-  ctx.strokeStyle = "#c98a2c";
-  ctx.lineWidth = 0.22 * s;
-  ctx.setLineDash([1.2 * s, 0.7 * s]);
-  ctx.beginPath();
-  ctx.arc(cx, cz, 6.6 * s, 0, 7);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.fillStyle = "#9aa29a";
-  ctx.strokeStyle = "#9aa29a";
-  ctx.lineWidth = 0.9 * s;
-  ctx.beginPath();
-  ctx.ellipse(cx, cz, 2 * s, 3 * s, 0, 0, 7);
-  ctx.moveTo(cx + 3 * s, cz - 3.6 * s);
-  ctx.lineTo(cx - 3 * s, cz + 3.6 * s);
-  ctx.stroke();
   /* Hazard stripes in front of the access door. */
   ctx.save();
   ctx.beginPath();
@@ -186,6 +159,27 @@ const RIPPLES = /* glsl */ `
     return f / max(d, 0.001) * ring;
   }`;
 
+/* Kairos Tower's emblem: a ring, a slashed zero and a dashed walkway. Measured
+   out in the shader, so its edges stay clean however close the lens comes. */
+const EMBLEM = /* glsl */ `
+  float zpInk(float d) { float w = max(fwidth(d), 0.004); return 1.0 - smoothstep(-w, w, d); }
+  vec3 zpEmblem(vec3 ground, vec2 p, float wear) {
+    float r = length(p);
+    if (r > 10.0) return ground;
+    vec3 c = mix(ground, vec3(0.006, 0.0104, 0.011), 0.6 * zpInk(r - 9.4));
+    vec2 ab = vec2(2.0, 3.0);
+    float k = length(p / ab);
+    float zero = abs(k * (k - 1.0) / max(length(p / (ab * ab)), 0.02)) - 0.45;
+    vec2 along = vec2(0.6402, -0.7682);
+    float slash = max(abs(dot(p, vec2(-along.y, along.x))) - 0.45, abs(dot(p, along)) - 4.686);
+    float white = max(zpInk(abs(r - 8.8) - 0.21), zpInk(min(zero, slash)));
+    /* Twenty-two dashes, near enough 1.2 m on and 0.7 m off. */
+    float dash = abs(fract(atan(p.y, p.x) * 3.50141) - 0.5) * 1.885 - 0.6;
+    float amber = zpInk(max(abs(r - 6.6) - 0.11, dash));
+    c = mix(c, vec3(0.584, 0.252, 0.025), amber * (0.72 + 0.28 * wear));
+    return mix(c, vec3(0.323, 0.361, 0.323), white * (0.74 + 0.26 * wear));
+  }`;
+
 function floorMaterial(weather: Weather, anisotropy: number) {
   const m = new THREE.MeshStandardMaterial({
     map: texture(floorAlbedo(2048), true, anisotropy),
@@ -201,7 +195,7 @@ function floorMaterial(weather: Weather, anisotropy: number) {
       .replace("#include <common>", "#include <common>\nvarying vec2 vFloor;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvFloor = position.xz;");
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\nuniform float uTime;\nvarying vec2 vFloor;\n${RIPPLES}`)
+      .replace("#include <common>", `#include <common>\nuniform float uTime;\nvarying vec2 vFloor;\n${RIPPLES}${EMBLEM}`)
       .replace(
         "#include <normal_fragment_maps>",
         `float wet = smoothstep(0.32, 0.05, roughnessFactor);
@@ -209,10 +203,10 @@ function floorMaterial(weather: Weather, anisotropy: number) {
         vec2 rp = (zpRipple(vFloor * 2.3, uTime * 1.5) + zpRipple(vFloor * 3.7 + 5.0, uTime * 1.9)) * 0.16 * wet * near;
         rp += vec2(sin(vFloor.y * 5.0 + uTime * 2.6), sin(vFloor.x * 4.0 - uTime * 2.1)) * 0.006 * wet;
         normal = normalize((viewMatrix * vec4(rp.x, 1.0, rp.y, 0.0)).xyz);
-        diffuseColor.rgb *= mix(1.0, 0.45, wet);`,
+        diffuseColor.rgb = zpEmblem(diffuseColor.rgb, vFloor - vec2(0.0, -4.0), smoothstep(0.1, 0.4, roughnessFactor)) * mix(1.0, 0.45, wet);`,
       )
       /* Rolled off: raw lamp glare off a near-mirror would flood the bloom pass. */
-      .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\nreflectedLight.directSpecular /= 1.0 + reflectedLight.directSpecular / mix(0.08, 0.8, wet);");
+      .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\nreflectedLight.directSpecular /= 1.0 + reflectedLight.directSpecular / mix(0.08, 0.55, wet * wet * wet);");
   };
   return m;
 }

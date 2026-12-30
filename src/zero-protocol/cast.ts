@@ -138,6 +138,47 @@ export async function loadCast(source: Source): Promise<Cast> {
   return { motion, hero };
 }
 
+/* A film crew's lights, carried along with whoever is in shot. They are set to
+   the lens: a warm key over its left shoulder, moonlight and sodium lamps from
+   behind on either side. Only people feel them, so the roof keeps its dark and
+   they stand out from it wherever they go. */
+const STUDIO = /* glsl */ `
+  {
+    vec3 eye = normalize(vViewPosition);
+    bool skin = vExtra.z > 2.5 && vExtra.z < 3.5;
+    bool leather = vExtra.z > 0.5 && vExtra.z < 1.5;
+    /* Less reaches what points at the floor. */
+    float open = 0.62 + 0.38 * smoothstep(-0.7, 0.5, (vec4(normal, 0.0) * viewMatrix).y);
+
+    vec3 key = vec3(-0.46, 0.55, 0.697);
+    const vec3 seen = vec3(0.2126, 0.7152, 0.0722);
+    float pale = dot(diffuseColor.rgb, seen);
+    /* The key makes up for light that is missing, and eases off pale cloth. */
+    float had = dot(reflectedLight.directDiffuse, seen) / max(pale, 0.01);
+    float want = (1.0 - 0.72 * smoothstep(0.12, 0.85, had)) * (1.0 - 0.5 * smoothstep(0.25, 0.75, pale));
+    float k = dot(normal, key);
+    float lit = mix(smoothstep(-0.3, 0.95, k), smoothstep(0.06, 0.42, k), 0.5) * open * want;
+    vec3 warm = vec3(1.0, 0.93, 0.85);
+    reflectedLight.directDiffuse += diffuseColor.rgb * warm * lit * uStudio.x;
+    /* Blood shows where light runs out across skin. */
+    if (skin) reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.5, 0.11, 0.05) * smoothstep(-0.35, 0.05, k) * smoothstep(0.5, 0.05, k) * uStudio.x * 0.5 * want;
+    /* Fill: enough blue to read a shape by, never enough to flatten it. */
+    reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.55, 0.74, 1.0) * open * uStudio.y;
+
+    float sheen = pow(saturate(dot(normal, normalize(key + eye))), mix(70.0, 9.0, roughnessFactor));
+    reflectedLight.directSpecular += warm * sheen * (leather ? 0.2 : skin ? 0.07 : 0.05) * (1.15 - roughnessFactor) * open * uStudio.x;
+
+    /* Rims follow the body, not the weave, or they break up into sparkle. */
+    vec3 body = normalize(nonPerturbedNormal * 1.6 + normal);
+    float edge = pow(1.0 - saturate(dot(body, eye)), 2.3);
+    vec3 cloth = mix(vec3(0.3), diffuseColor.rgb, 0.45);
+    float left = edge * smoothstep(-0.05, 0.75, dot(body, vec3(-0.86, 0.34, -0.38)));
+    float right = edge * smoothstep(-0.05, 0.75, dot(body, vec3(0.88, 0.26, -0.4)));
+    reflectedLight.directSpecular += cloth * (vec3(0.2, 0.5, 1.0) * left * 1.45 + vec3(1.0, 0.43, 0.11) * right * 1.6) * uStudio.z;
+  }`;
+/** Key, fill and rim strength. */
+export const studio = { value: new THREE.Vector3(0.62, 0.1, 1) };
+
 /** Photographic skin, cloth and gear under the game's lighting. */
 export function personMaterial(model: Model) {
   const m = new THREE.MeshStandardMaterial({
@@ -145,11 +186,12 @@ export function personMaterial(model: Model) {
   });
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uGlow = glowLevel;
+    shader.uniforms.uStudio = studio;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nattribute vec4 extra;\nvarying vec3 vExtra;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvExtra = vec3(extra.x, extra.y * 4.0, extra.z * 255.0);");
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vExtra;\nuniform float uGlow;")
+      .replace("#include <common>", "#include <common>\nvarying vec3 vExtra;\nuniform float uGlow;\nuniform vec3 uStudio;")
       .replace("#include <roughnessmap_fragment>", "float roughnessFactor = vExtra.x;")
       .replace(
         "#include <emissivemap_fragment>",
@@ -160,7 +202,7 @@ export function personMaterial(model: Model) {
         if (vExtra.z > 2.5 && vExtra.z < 3.5) totalEmissiveRadiance += diffuseColor.rgb * vec3(0.55, 0.16, 0.09) * rim * 0.35;
         else if (vExtra.z > 1.5 && vExtra.z < 2.5) totalEmissiveRadiance += diffuseColor.rgb * rim * 0.25;`,
       )
-      .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\nreflectedLight.directSpecular /= 1.0 + reflectedLight.directSpecular / 1.1;");
+      .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\nreflectedLight.directSpecular /= 1.0 + reflectedLight.directSpecular / 1.1;\n" + STUDIO);
   };
   m.customProgramCacheKey = () => "zp-person";
   return m;
