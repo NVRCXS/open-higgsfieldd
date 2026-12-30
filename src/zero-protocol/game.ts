@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import type { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 
 import { circleBox, firstHit, GLASS_BREAK_SPEED, ROOF_HALF, STATICS } from "./arena";
 import type { Box, Contact } from "./arena";
@@ -16,16 +15,18 @@ import { Hud } from "./hud";
 import { Input } from "./input";
 import type { Action } from "./input";
 import { Floodlight } from "./lamps";
+import { Lens } from "./lens";
 import { COST, MOVES, nextMove, nextPower, POWERS } from "./moves";
 import type { Context, Move, MoveName } from "./moves";
 import { angleTo, clamp01, damp, glowLevel, glowSprite, radialTexture, smooth } from "./parts";
+import { Pace } from "./pace";
 import { Powers } from "./power";
 import type { Hue } from "./power";
 import { Rooftop } from "./rooftop";
 import type { Prop } from "./rooftop";
 import { BOSS_NAME, bossPhase, can, chooseFinisher, difficulty, GUARDS, LADDER, ROUNDS, together } from "./rounds";
 import type { EnemyRole, FinisherKind } from "./rounds";
-import { DEFAULTS, guessQuality, loadProgress, loadSettings, PRESETS, saveProgress, saveSettings } from "./settings";
+import { DEFAULTS, loadProgress, loadRung, loadSettings, PRESETS, RUNGS, saveProgress, saveRung, saveSettings, sceneRatio } from "./settings";
 import type { Preset } from "./settings";
 
 type EnemyState =
@@ -155,7 +156,7 @@ export class Game {
   private sound: Sound | null = null;
   private readonly abort = new AbortController();
   private readonly renderer: THREE.WebGLRenderer;
-  private composer: EffectComposer | null = null;
+  private readonly lens: Lens;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.12, 1700);
   private readonly weather = createWeather();
@@ -186,15 +187,10 @@ export class Game {
   private last = 0;
   private frameCount = 0;
   private preset: Preset = PRESETS.high;
-  private bloom = false;
-  private tier = 0;
-  private goodTier = 0;
-  private misses = 0;
-  private settled = false;
-  private frameTime = 1 / 60;
-  private judgeIn = 2;
-  private tierTime = 1;
-  private pixelRatio = 1;
+  /** Share of the preset's resolution in use. */
+  private scale = 1;
+  private pace!: Pace;
+  private dressed = false;
   private round = 1;
   private hard = difficulty(1);
   private roundGap = 0;
@@ -304,7 +300,7 @@ export class Game {
     this.player = new Fighter("hero", 1.02, cast);
     this.hud = new Hud(host);
     try {
-      this.renderer = new THREE.WebGLRenderer({ canvas: this.hud.canvas, antialias: true, powerPreference: "high-performance" });
+      this.renderer = new THREE.WebGLRenderer({ canvas: this.hud.canvas, antialias: false, depth: false, powerPreference: "high-performance" });
     } catch (error) {
       this.hud.dispose();
       throw error;
@@ -342,6 +338,7 @@ export class Game {
     const ribbon = Ribbon.material();
     this.ribbons = LIMBS.map(() => new Ribbon(ribbon));
     this.scene.add(...this.ribbons.map((n) => n.mesh));
+    this.lens = new Lens(r);
     this.lamps = [new Floodlight(this.scene, -26, -26, 9.7, 0xdff2ff, 0), new Floodlight(this.scene, 26, 26, 9.7, 0xffe3bd, 40)];
 
     const { signal } = this.abort;
@@ -361,7 +358,10 @@ export class Game {
     this.showMenu();
     /* Build every shader now, hidden effects included, so no first punch,
        shard or bullet ever stalls a frame. */
-    void r.compileAsync(this.scene, this.camera).then(() => {
+    r.setRenderTarget(this.lens.target);
+    const ready = r.compileAsync(this.scene, this.camera);
+    r.setRenderTarget(null);
+    void ready.then(() => {
       if (!this.abort.signal.aborted) this.raf = requestAnimationFrame(this.loop);
     });
   }
@@ -402,43 +402,44 @@ export class Game {
 
   /* ---------- lifecycle ---------- */
 
-  private async enableBloom() {
-    const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all([
-      import("three/examples/jsm/postprocessing/EffectComposer.js"),
-      import("three/examples/jsm/postprocessing/RenderPass.js"),
-      import("three/examples/jsm/postprocessing/UnrealBloomPass.js"),
-      import("three/examples/jsm/postprocessing/OutputPass.js"),
-    ]);
-    if (this.abort.signal.aborted || this.composer) return;
-    const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
-    this.composer = new EffectComposer(this.renderer, target);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.34, 0.4, 0.85));
-    this.composer.addPass(new OutputPass());
-    this.setTier(this.tier);
-    this.renderer.setRenderTarget(target);
-    this.renderer.compile(this.scene, this.camera);
-    this.renderer.setRenderTarget(null);
+  private get kind() {
+    return this.mobile ? "touch" as const : "desk" as const;
   }
 
+  /** Settings were changed, or the game has just begun. */
   private applyQuality() {
+    const { start, rungs } = RUNGS[this.kind];
+    this.pace = new Pace(rungs.length, loadRung(this.kind) ?? start, 1 / this.settings.fps);
+    this.dress();
+  }
+
+  /** Puts the chosen quality, or Automatic's present rung, into effect. */
+  private dress() {
     const { quality } = this.settings;
-    this.preset = PRESETS[quality === "auto" ? guessQuality(this.mobile) : quality];
-    for (const l of this.lamps) l.shadows(this.preset.shadow);
-    this.player.setLevel(this.preset.lead);
-    for (const e of this.enemies) e.body.setLevel(e.role === "boss" ? this.preset.lead : this.preset.crowd);
-    Object.assign(this, { goodTier: 0, misses: 0, settled: false, frameTime: 1 / this.settings.fps, judgeIn: 2 });
-    this.setTier(0);
-    if (this.preset.bloom && !this.composer) void this.enableBloom();
+    const [name, scale] = quality === "auto" ? RUNGS[this.kind].rungs[this.pace.rung] : [quality, 1];
+    const next = PRESETS[name];
+    this.scale = scale;
+    if (next !== this.preset || !this.dressed) {
+      this.preset = next;
+      this.dressed = true;
+      for (const l of this.lamps) l.shadows(next.shadow);
+      this.player.setLevel(next.lead);
+      for (const e of this.enemies) e.body.setLevel(e.role === "boss" ? next.lead : next.crowd);
+      this.fx.thin(next.rain);
+      glowLevel.value = next.bloom ? 1 : 0.4;
+    }
+    this.resize();
   }
 
   private resize() {
     const w = this.hud.canvas.clientWidth || innerWidth;
     const h = this.hud.canvas.clientHeight || innerHeight;
-    this.renderer.setPixelRatio(this.pixelRatio);
-    this.renderer.setSize(w, h, false);
-    this.composer?.setPixelRatio(this.pixelRatio);
-    this.composer?.setSize(w, h);
+    const { preset } = this;
+    const ratio = sceneRatio(preset, this.scale, w, h, devicePixelRatio);
+    this.lens.configure(Math.round(w * ratio), Math.round(h * ratio), preset.samples, preset.bloom);
+    const output = Math.min(devicePixelRatio, Math.max(ratio, preset.output));
+    if (this.renderer.getPixelRatio() !== output) this.renderer.setPixelRatio(output);
+    if (Math.floor(w * output) !== this.hud.canvas.width || Math.floor(h * output) !== this.hud.canvas.height) this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     /* The rotate prompt covers the screen; do not let the fight run behind it. */
@@ -471,7 +472,8 @@ export class Game {
   }
 
   private speedReport() {
-    return `Running at ${Math.round(1 / this.frameTime)} frames per second, ${Math.round((this.pixelRatio / Math.min(devicePixelRatio, this.preset.ratio)) * 100)}% resolution.`;
+    const { pace, lens: { target } } = this;
+    return `${this.preset.name} graphics${this.settings.quality === "auto" ? ", chosen by speed" : ""}: ${pace.known ? `${Math.round(1 / pace.mean)} frames per second, slowest 1 in 100 took ${pace.slowest} ms, ` : "still timing, "}picture ${target.width} by ${target.height}.${pace.capped ? " Your device is limiting the frame rate, as Low Power Mode does." : ""}`;
   }
 
   private ui(name: string) {
@@ -656,7 +658,7 @@ export class Game {
     this.sound?.dispose();
     this.player.dispose();
     for (const e of this.enemies) e.body.dispose();
-    this.composer?.dispose();
+    this.lens.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.hud.dispose();
@@ -678,38 +680,17 @@ export class Game {
     this.frame(Math.min(0.05, Math.max(0, elapsed)));
   };
 
-  /** Steps quality down until frames arrive on time, and keeps only the steps
-      that helped: a phone in Low Power Mode is capped at 30 whatever we cut. */
-  private adapt(elapsed: number) {
-    if (this.state !== "play" || elapsed > 0.2) return;
-    this.frameTime += (elapsed - this.frameTime) * 0.04;
-    if (this.settled || this.settings.quality !== "auto") return;
-    this.judgeIn -= elapsed;
-    if (this.judgeIn > 0) return;
-    this.judgeIn = 1.6;
-    if (this.tier > this.goodTier) {
-      if (this.frameTime < this.tierTime * 0.93) {
-        this.goodTier = this.tier;
-        this.misses = 0;
-      } else if (++this.misses >= 2) {
-        this.setTier(this.goodTier);
-        this.settled = true;
-        return;
-      }
-    }
-    if (this.frameTime > 1 / (this.settings.fps * 0.92) && this.tier < 5) {
-      if (this.tier === this.goodTier) this.tierTime = this.frameTime;
-      this.setTier(this.tier + 1);
-    }
+  /** Between fights a richer picture can be tried without anyone feeling it. */
+  private get lull() {
+    return this.state !== "play" || this.entrance > 0 || !this.enemies.some((e) => this.alive(e));
   }
 
-  private setTier(tier: number) {
-    this.tier = tier;
-    this.bloom = this.preset.bloom && tier < 1;
-    glowLevel.value = this.bloom && this.composer ? 1 : 0.4;
-    this.fx.thin(this.preset.rain * (tier >= 3 ? 0.5 : 1));
-    this.pixelRatio = Math.max(0.7, Math.min(devicePixelRatio, this.preset.ratio) * [1, 1, 0.82, 0.82, 0.68, 0.55][tier]);
-    this.resize();
+  private adapt(elapsed: number) {
+    if (this.state === "paused") return;
+    const { pace } = this;
+    const was = pace.good;
+    if (pace.feed(elapsed, this.lull, this.settings.quality !== "auto")) this.dress();
+    if (pace.good !== was) saveRung(this.kind, pace.good);
   }
 
   frame(realDt: number) {
@@ -744,7 +725,7 @@ export class Game {
       const interest = this.state === "menu" ? 0.9 : 0.45 + 0.3 * Math.sin(this.weather.uTime.value * 0.21 + i * 2.6);
       l.update(dt, realDt, spot, clamp01(Math.max(interest, this.drama)), this.camera.position);
       /* Phones refresh one shadow map per frame, alternating between lamps. */
-      l.spot.shadow.needsUpdate = (!this.mobile && this.tier < 2) || (this.frameCount + i) % 2 === 0;
+      l.spot.shadow.needsUpdate = !this.mobile || (this.frameCount + i) % 2 === 0;
     });
     this.roof.update(dt, this.weather.uTime.value);
     this.fx.update(dt, spot, this.gust, this.timeScale);
@@ -752,8 +733,7 @@ export class Game {
     this.sound?.update(this.timeScale, clamp01(this.combo / 25), this.state === "play");
     if (this.state === "play") this.stepHud();
 
-    if (this.composer && this.bloom) this.composer.render();
-    else this.renderer.render(this.scene, this.camera);
+    this.lens.render(this.scene, this.camera);
   }
 
   private stepHud() {

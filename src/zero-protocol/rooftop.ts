@@ -186,9 +186,9 @@ const RIPPLES = /* glsl */ `
     return f / max(d, 0.001) * ring;
   }`;
 
-function floorMaterial(weather: Weather, high: boolean, anisotropy: number) {
+function floorMaterial(weather: Weather, anisotropy: number) {
   const m = new THREE.MeshStandardMaterial({
-    map: texture(floorAlbedo(high ? 2048 : 1536), true, anisotropy),
+    map: texture(floorAlbedo(2048), true, anisotropy),
     roughnessMap: texture(floorRoughness(1024), false, anisotropy),
     lightMap: texture(floorLight(512), true, 1),
     lightMapIntensity: 4.2,
@@ -336,7 +336,7 @@ export class Rooftop {
   constructor(weather: Weather, high: boolean, anisotropy: number) {
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(ROOF_HALF * 2, ROOF_HALF * 2).rotateX(-Math.PI / 2),
-      floorMaterial(weather, high, anisotropy),
+      floorMaterial(weather, anisotropy),
     );
     floor.receiveShadow = true;
 

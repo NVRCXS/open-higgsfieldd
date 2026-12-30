@@ -4,7 +4,9 @@ import { test } from "node:test";
 
 import { circleBox, createPanels, firstHit, segmentBox, STATICS } from "./arena.ts";
 import { COMBO_LIST, COST, MOVES, nextMove, nextPower, POWER_LIST, POWER_SINCE, POWERS } from "./moves.ts";
+import { Pace } from "./pace.ts";
 import { expand, open, squeeze } from "./squeeze.ts";
+import { PRESETS, RUNGS, sceneRatio } from "./settings.ts";
 import { bossPhase, chooseFinisher, difficulty, LADDER, MOVE_SINCE } from "./rounds.ts";
 
 test("circleBox separates from outside and from inside", () => {
@@ -189,4 +191,62 @@ test("Power finishes a string, reads the stick, and is never locked, dear or out
   }
   assert.deepEqual([...seen].sort(), Object.keys(COST).sort());
   assert.deepEqual(POWER_LIST.map((r) => r[2]).sort(), Object.keys(COST).sort());
+});
+
+/** Runs a pace against a pretend device whose frame length depends on the rung. */
+const drive = (pace, seconds, frame, calm = () => true) => {
+  const seen = [];
+  for (let t = 0, i = 0; t < seconds; i++) {
+    const dt = frame(pace.rung, t, i);
+    if (pace.feed(dt, calm(t))) seen.push(pace.rung);
+    t += dt;
+  }
+  return seen;
+};
+
+test("automatic quality settles where frames arrive on time", () => {
+  const phone = [1 / 38, 1 / 45, 1 / 60, 1 / 60, 1 / 60, 1 / 60];
+  const pace = new Pace(6, 0, 1 / 60);
+  drive(pace, 120, (rung) => phone[rung]);
+  assert.equal(pace.good, 2);
+  assert.equal(pace.rung, 2);
+  /* A rung that failed twice is left alone, so quality does not see-saw. */
+  assert.deepEqual(drive(pace, 120, (rung) => phone[rung]), []);
+});
+
+test("automatic quality climbs only in a lull, and only as far as it holds", () => {
+  const pace = new Pace(6, 3, 1 / 60);
+  assert.deepEqual(drive(pace, 60, () => 1 / 60, () => false), []);
+  drive(pace, 60, () => 1 / 60);
+  assert.equal(pace.rung, 0);
+});
+
+test("a frame rate capped by the system does not cost picture quality", () => {
+  const pace = new Pace(6, 1, 1 / 60);
+  drive(pace, 40, () => 1 / 30);
+  assert.ok(pace.capped);
+  assert.equal(pace.rung, 1);
+  /* Low Power Mode switched off again. */
+  drive(pace, 40, () => 1 / 60);
+  assert.ok(!pace.capped);
+});
+
+test("uneven frames count as slow even when the average is fine", () => {
+  const pace = new Pace(6, 0, 1 / 60);
+  drive(pace, 6, (rung, t, i) => (rung ? 1 / 60 : i % 2 ? 0.006 : 0.0273), () => false);
+  assert.ok(pace.rung > 0);
+  assert.ok(new Pace(6, 99, 1 / 60).rung === 5);
+});
+
+test("a pause or hidden tab is not mistaken for a slow device", () => {
+  const pace = new Pace(6, 0, 1 / 60);
+  assert.deepEqual(drive(pace, 30, (rung, t, i) => (i % 50 ? 1 / 60 : 3)), []);
+});
+
+test("every preset keeps within its pixel budget on any screen", () => {
+  for (const p of Object.values(PRESETS)) for (const [w, h] of [[667, 375], [852, 393], [956, 440], [1366, 1024], [2560, 1440]]) {
+    const r = sceneRatio(p, 1, w, h, 3);
+    assert.ok(r <= p.ratio && (r === 0.7 || w * h * r * r <= p.budget * 1.0001e6));
+  }
+  for (const { rungs, start } of Object.values(RUNGS)) assert.ok(rungs[start] && rungs.every(([q]) => PRESETS[q]));
 });

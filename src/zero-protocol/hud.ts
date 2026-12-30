@@ -266,7 +266,7 @@ export class Hud {
       });
       row(label, input);
     };
-    choice("Graphics", "quality", [["auto", "Automatic"], ["low", "Low, older phones"], ["medium", "Medium"], ["high", "High"], ["ultra", "Ultra, newest phones"]]);
+    choice("Graphics", "quality", [["auto", "Automatic, by speed"], ["performance", "Performance"], ["balanced", "Balanced"], ["mobile", "Mobile High"], ["medium", "Medium"], ["high", "High"], ["ultra", "Ultra"]]);
     choice("Frame rate", "fps", [[60, "60, smoothest"], [30, "30, saves battery"]]);
     choice("Finisher camera", "finisherCamera", [["cinematic", "Cinematic"], ["still", "Stay behind me"]]);
     slider("Sound effects", "effects", 0, 1);

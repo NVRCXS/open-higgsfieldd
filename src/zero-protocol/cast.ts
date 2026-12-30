@@ -118,7 +118,7 @@ export async function unpack(bytes: ArrayBuffer): Promise<Model> {
     const image = await createImageBitmap(new Blob([new Uint8Array(bytes, base + o, n)], { type: "image/webp" }), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
     const t = new THREE.Texture(image);
     t.flipY = false;
-    t.anisotropy = 4;
+    t.anisotropy = 8;
     if (color) t.colorSpace = THREE.SRGBColorSpace;
     t.needsUpdate = true;
     return t;
